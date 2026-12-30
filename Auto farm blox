@@ -1,5 +1,5 @@
 --[[
-  Blox Fruits Auto Farm v6 - Delta X
+  Blox Fruits Auto Farm v7 - Delta X
   Target: Blox Fruits Sea 3, GameId 994732206, PlaceVersion 479. CHUA test trong game.
   Nguon: log BF Remote Tool + code client da decompile ngay 30/12/2026.
     - Quest      : require(ReplicatedStorage.Quests)[ten][so] = { LevelReq, Task = { [quai] = so luong } }
@@ -8,6 +8,8 @@
     - Quest dang lam : GuideModule.Data.QuestData, cap nhat qua Remotes.QuestUpdate
     - NPC        : GuideModule.Data.NPCList[Instance].InternalQuestName
     - Danh       : Controllers.CombatController:Attack(tool), hitbox bam sat nguoi nen phai dung gan quai
+    - Dao Submerged nam duoi bien, phai di tau ngam: RF/SubmarineWorkerSpeak
+      "AskKilledTikiBoss" -> true thi "TravelToSubmergedIsland", dung canh NPC "Submarine Worker"
   Chay lai script se tu don ban cu.
 ]]
 
@@ -30,6 +32,9 @@ local CONFIG = {
     HeightDrops    = { 0, 1.5, 3 },
     MinHeight      = 1.5,
     Speed          = 250,           -- toc do bay (stud/giay)
+    CruiseFrom     = 800,           -- xa hon nay (theo mat phang ngang) thi bay cao roi moi ha xuong
+    CruiseHeight   = 300,           -- do cao khi bay duong dai, tinh tu mat bien (gia dinh mat bien o Y = 0)
+    SubmergedRange = 5000,          -- game coi trong khoang nay la dang o dao Submerged
     SkipBossQuests = true,          -- bo quest chi danh 1 con (boss)
     QuestMaxFails  = 3,
     QuestGrace     = 5,             -- giay cho server bao quest sau khi nhan
@@ -66,6 +71,7 @@ local state = {
     targets = nil, targetText = "", goal = nil, lookDown = false, weapon = nil, notice = nil,
     quest = nil, blacklist = {}, questFails = 0, questBusyUntil = 0, questTry = 0,
     accepted = nil, acceptedAt = 0, questEvent = nil, questBlind = false, lastAbandon = 0,
+    submarine = { status = nil, askedAt = 0, busyUntil = 0, tries = 0 },
     patrol = { index = 1, since = 0 },
     attack = { step = 1, spent = 0, lastCall = 0, confirmed = false },
 }
@@ -185,6 +191,21 @@ local function findNpc(questName)
     return nil
 end
 
+local function isSubmerged(q) return string.find(q.name, "SubmergedQuest", 1, true) == 1 end
+
+local function submarineWorker()
+    local worker = resolvePath({ "Workspace", "NPCs", "Submarine Worker" })
+    local list = gameData.guide and gameData.guide.Data.NPCList
+    if not worker and type(list) == "table" then
+        for npc in next, list do
+            if typeof(npc) == "Instance" and npc.Name == "Submarine Worker" then worker = npc break end
+        end
+    end
+    worker = worker or resolvePath({ "Workspace", "Map", "TikiOutpost" })
+    if not worker then return nil end
+    return worker:IsA("BasePart") and worker.Position or worker:GetPivot().Position
+end
+
 local function makeQuest(name, number, info)
     if type(info) ~= "table" or type(info.Task) ~= "table" or type(info.LevelReq) ~= "number" then return nil end
     local mobs, boss = {}, false
@@ -207,7 +228,8 @@ local function pickQuest(level, accept)
         if type(group) == "table" then
             for number, info in next, group do
                 local q = makeQuest(name, number, info)
-                if q and q.level <= level and not state.blacklist[q.label] and accept(q) and findNpc(name)
+                if q and q.level <= level and not state.blacklist[q.label] and accept(q)
+                    and not (state.submarine.status == "no" and isSubmerged(q)) and findNpc(name)
                     and (not best or q.level > best.level or (q.level == best.level and q.label < best.label)) then
                     best = q
                 end
@@ -276,6 +298,55 @@ local function rejectQuest(q, reason)
     end
 end
 
+-- Dang phai di tau ngam toi dao Submerged thi tra ve true
+local function takeSubmarine(q, rootPos)
+    local npc = isSubmerged(q) and findNpc(q.name)
+    if not npc or (rootPos - npc).Magnitude < CONFIG.SubmergedRange then return false end
+    local sub, now = state.submarine, os.clock()
+    local remote = resolvePath({ "ReplicatedStorage", "Modules", "Net", "RF/SubmarineWorkerSpeak" })
+    if sub.status == nil then
+        sub.status, sub.askedAt = "asking", now
+        task.spawn(function()
+            local ok, killed = pcall(function() return remote:InvokeServer("AskKilledTikiBoss") end)
+            print("[BF] AskKilledTikiBoss", ok, tostring(killed))
+            if sub.status == "asking" then sub.status = ok and killed == true and "yes" or "no" end
+        end)
+    end
+    if sub.status == "asking" then
+        if now - sub.askedAt > 10 then sub.status = "no" end
+        state.goal = nil
+        setStatus("Dang hoi tau ngam...")
+        return true
+    end
+    if sub.status == "no" or sub.tries >= 3 then
+        sub.status = "no"
+        rejectQuest(q, "chua di duoc tau ngam (chua ha boss Tiki?)")
+        return true
+    end
+    if now < sub.busyUntil then
+        setStatus("Dang di tau ngam...")
+        return true
+    end
+    local worker = submarineWorker()
+    if not worker then
+        sub.status = "no"
+        return true
+    end
+    state.goal, state.lookDown = worker + Vector3.new(0, 4, 0), false
+    setStatus("Di toi tau ngam\n" .. math.floor((rootPos - worker).Magnitude) .. " stud")
+    if (rootPos - state.goal).Magnitude <= 6 then
+        sub.tries, sub.busyUntil = sub.tries + 1, now + 15
+        state.goal = nil    -- tha nhan vat ra de server dich chuyen
+        task.spawn(function()
+            local ok, result = pcall(function() return remote:InvokeServer("TravelToSubmergedIsland") end)
+            print("[BF] TravelToSubmergedIsland", ok, tostring(result))
+            task.wait(2)
+            sub.busyUntil = 0
+        end)
+    end
+    return true
+end
+
 local function acceptQuest(q)
     state.questTry = state.questTry + 1
     local try = state.questTry
@@ -312,7 +383,7 @@ local function handleQuest(rootPos)
     local status = q and questStatus(q) or "none"
     if status == "mine" then
         state.notice = nil
-        return false
+        return takeSubmarine(q, rootPos)
     end
     if status == "none" then
         local new
@@ -328,7 +399,7 @@ local function handleQuest(rootPos)
             state.quest, q = new, new
             status = questStatus(q)
             if state.autoLevel then setTargets(q.mobs) end
-            if status == "mine" then return false end
+            if status == "mine" then return takeSubmarine(q, rootPos) end
         end
     end
     if status == "other" then
@@ -343,6 +414,7 @@ local function handleQuest(rootPos)
         setStatus("Dang huy quest cu...")
         return true
     end
+    if takeSubmarine(q, rootPos) then return true end
     local npc = findNpc(q.name)
     if not npc or not commF() then
         state.notice = "Khong thay NPC / remote quest"
@@ -676,16 +748,26 @@ local function toggleLevel()
     stopFarm()
     state.autoLevel, state.autoQuest = true, false
     state.quest, state.targets, state.blacklist = nil, nil, {}
+    state.submarine = { status = nil, askedAt = 0, busyUntil = 0, tries = 0 }
     startFarm()
+end
+
+-- Duong dai: len cao, bay ngang, toi gan moi ha xuong; khong cat qua mat nuoc
+local function nextWaypoint(from, goal)
+    local dx, dz = goal.X - from.X, goal.Z - from.Z
+    if math.sqrt(dx * dx + dz * dz) <= CONFIG.CruiseFrom then return goal end
+    local cruiseY = math.max(goal.Y, 0) + CONFIG.CruiseHeight
+    if from.Y < cruiseY - 20 then return Vector3.new(from.X, cruiseY, from.Z) end
+    return Vector3.new(goal.X, cruiseY, goal.Z)
 end
 
 connect(RunService.Heartbeat, function(dt)
     if not state.farming or not state.goal then return end
     local _, _, root = getCharacter()
     if not root then return end
-    local delta = state.goal - root.Position
+    local pos = nextWaypoint(root.Position, state.goal)
+    local delta = pos - root.Position
     local step = CONFIG.Speed * math.min(dt, 0.1)
-    local pos = state.goal
     if delta.Magnitude > step then pos = root.Position + delta.Unit * step end
     local rotation = state.lookDown and CFrame.Angles(-math.pi / 2, 0, 0) or CFrame.new()
     root.CFrame = CFrame.new(pos) * rotation
@@ -744,7 +826,7 @@ local function make(class, text, x, y, w, h)
     return o
 end
 
-local title     = make("TextLabel", "BF Farm v6 (keo)", 4, 4, 232, 22)
+local title     = make("TextLabel", "BF Farm v7 (keo)", 4, 4, 232, 22)
 local status    = make("TextLabel", "Dang doc du lieu game...", 4, 30, 232, 46)
 local bLevel    = make("TextButton", "AUTO LV: TAT", 4, 80, 148, 28)
 local bClose    = make("TextButton", "Dong", 156, 80, 80, 28)
@@ -755,8 +837,10 @@ local bNext     = make("TextButton", ">", 204, 144, 32, 28)
 local bScan     = make("TextButton", "Quet", 4, 176, 72, 28)
 local bFarm     = make("TextButton", "FARM: TAT", 80, 176, 156, 28)
 local bAuto     = make("TextButton", "Auto Q: TAT", 4, 208, 232, 28)
-local bDown     = make("TextButton", "Cao -", 4, 240, 114, 28)
-local bUp       = make("TextButton", "Cao +", 122, 240, 114, 28)
+local bDown     = make("TextButton", "Cao -", 4, 240, 55, 28)
+local bUp       = make("TextButton", "Cao +", 63, 240, 55, 28)
+local bSlow     = make("TextButton", "Toc -", 122, 240, 55, 28)
+local bFast     = make("TextButton", "Toc +", 181, 240, 55, 28)
 
 setStatus = function(text) if status.Parent then status.Text = text end end
 
@@ -800,6 +884,12 @@ onTap(bNext, function() cycle(1) end)
 onTap(bFarm, toggleFarm)
 onTap(bDown, function() changeHeight(-1) end)
 onTap(bUp, function() changeHeight(1) end)
+local function changeSpeed(step)
+    CONFIG.Speed = math.clamp(CONFIG.Speed + step, 50, 350)
+    setStatus("Toc do bay: " .. CONFIG.Speed)
+end
+onTap(bSlow, function() changeSpeed(-25) end)
+onTap(bFast, function() changeSpeed(25) end)
 onTap(bAuto, function()
     if not state.autoQuest and not questReady() then return end
     state.autoQuest = not state.autoQuest
