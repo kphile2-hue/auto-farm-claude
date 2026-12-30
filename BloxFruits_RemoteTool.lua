@@ -4,7 +4,7 @@
   SPY : ghi lai remote game goi len server kem tham so, KHONG chan / KHONG sua.
   MODULE: liet ke ModuleScript, cham de doc bang du lieu ben trong.
   TIM QUEST: tu tim module co du lieu quest/level va luu ra file.
-  TIM LENH : doc hang so trong cac ham game dang nap, liet ke chuoi lenh gui len server.
+  LAY HET : gom bang quest + moi doan code game co goi server vao MOT file BF_All.txt.
   Ket qua co san RemotePath + Args dung dang CONFIG.Quest cua BF Farm.
   Khong hardcode ten remote nao: tat ca doc truc tiep tu game dang chay.
 ]]
@@ -23,7 +23,12 @@ local CONFIG = {
     FileName       = "BF_Remotes.txt",
     ModuleListFile = "BF_Modules.txt",
     QuestFile      = "BF_Quests.txt",
-    CommandFile    = "BF_Commands.txt",
+    AllFile        = "BF_All.txt",
+    ScriptFolder   = "BF_Scripts_", -- + PlaceVersion; giu code day du de lan sau khoi lam lai
+    ContextLines   = 6,           -- so dong lay kem truoc va sau moi loi goi server
+    LinesPerScript = 500,
+    DecompileTimeout = 25,        -- giay cho moi script
+    RetryDelay     = 5,           -- nghi truoc khi thu lai script loi
     CommandYield   = 1500,        -- so ham doc giua hai lan nghi, giam neu bi khung
     ModuleTimeout  = 5,           -- giay cho moi module khi doc
     ModuleMaxDepth = 8,
@@ -660,6 +665,152 @@ local function findCommands(progress)
     return table.concat(out, "\n"), stat.hits, stat.functions
 end
 
+----------------------------------------------------------------- SOURCES
+local function hasCall(text)
+    return string.find(text, "InvokeServer", 1, true) ~= nil or string.find(text, "FireServer", 1, true) ~= nil
+end
+
+-- Lay cac dong co goi server kem ngu canh; cac doan sat nhau thi gop lai
+local function callExcerpt(source)
+    local lines, keep = {}, {}
+    for line in string.gmatch(source .. "\n", "(.-)\r?\n") do lines[#lines + 1] = line end
+    for i, line in ipairs(lines) do
+        if hasCall(line) then
+            for j = math.max(1, i - CONFIG.ContextLines), math.min(#lines, i + CONFIG.ContextLines) do keep[j] = true end
+        end
+    end
+    local out, last = {}, nil
+    for i = 1, #lines do
+        if keep[i] then
+            if #out >= CONFIG.LinesPerScript then
+                out[#out + 1] = "-- (con nua, da cat bot)"
+                break
+            end
+            if last and i > last + 1 then out[#out + 1] = "  ..." end
+            out[#out + 1] = i .. ": " .. string.sub(lines[i], 1, CONFIG.MaxString)
+            last = i
+        end
+    end
+    return table.concat(out, "\n")
+end
+
+-- Chay fn co gioi han thoi gian; tra ve ok, ket qua
+local function callTimed(seconds, fn, ...)
+    local finished, ok, value = false, false, nil
+    local thread = task.spawn(function(...)
+        ok, value = pcall(fn, ...)
+        finished = true
+    end, ...)
+    local deadline = os.clock() + seconds
+    while not finished and os.clock() < deadline do task.wait() end
+    if not finished then
+        pcall(task.cancel, thread)
+        return false, "qua " .. seconds .. " giay"
+    end
+    return ok, value
+end
+
+-- Script co goi server, bo ban trung (vu khi cua nguoi choi khac...), CommF_ xep truoc
+local function listCallers(progress)
+    local found, seen, total = {}, {}, 0
+    local all = game:GetDescendants()
+    for i, inst in ipairs(all) do
+        local class = inst.ClassName
+        if class == "LocalScript" or class == "ModuleScript" or class == "Script" then
+            local path = pathOf(inst)
+            if path and not SKIP_SERVICE[path[1]] then
+                total += 1
+                local ok, code = pcall(getscriptbytecode, inst)
+                if ok and type(code) == "string" and hasCall(code) and not seen[code] then
+                    seen[code] = true
+                    found[#found + 1] = {
+                        inst = inst, expr = pathExpr(inst), size = #code,
+                        main = string.find(code, "CommF_", 1, true) ~= nil,
+                    }
+                end
+                if total % 50 == 0 then
+                    progress(string.format("Loc script: %d%%", math.floor(i / #all * 100)))
+                    task.wait()
+                    if not running then return found, total end
+                end
+            end
+        end
+    end
+    table.sort(found, function(a, b)
+        if a.main ~= b.main then return a.main end
+        return a.expr < b.expr
+    end)
+    return found, total
+end
+
+local function readSource(item, folder)
+    local file
+    if folder then
+        local name = string.gsub(item.expr, "[^%w]+", "_")
+        file = folder .. "/" .. string.sub(name, -90) .. "_" .. item.size .. ".lua"
+        if isfile and readfile and isfile(file) then
+            local ok, text = pcall(readfile, file)
+            if ok and hasCall(text) then return true, text end
+        end
+    end
+    local ok, source
+    for try = 1, 2 do
+        ok, source = callTimed(CONFIG.DecompileTimeout, decompile, item.inst)
+        if ok and type(source) == "string" and hasCall(source) then
+            if file then pcall(writefile, file, source) end
+            return true, source
+        end
+        if try == 1 then task.wait(CONFIG.RetryDelay) end
+        if not running then break end
+    end
+    return false, ok and "ket qua khong co loi goi server" or tostring(source)
+end
+
+local function collectAll(progress)
+    if not (decompile and getscriptbytecode) then error("Executor thieu decompile/getscriptbytecode", 0) end
+    progress("Buoc 1/2: doc bang quest...")
+    local okQuest, quests = pcall(findQuests, function(i, n) progress(string.format("Buoc 1/2: module %d/%d", i, n)) end)
+    if not running then return nil end
+    local parts = {
+        gameHeader(), "", "######## BANG QUEST ########",
+        okQuest and tostring(quests) or "-- Loi: " .. tostring(quests),
+        "", "######## CODE GOI SERVER ########",
+    }
+
+    local callers, total = listCallers(progress)
+    local folder
+    if makefolder and writefile then
+        folder = CONFIG.ScriptFolder .. tostring(game.PlaceVersion)
+        if not (isfolder and isfolder(folder)) and not pcall(makefolder, folder) then folder = nil end
+    end
+    local good, failed = 0, {}
+    for i, item in ipairs(callers) do
+        if not running then return nil end
+        progress(string.format("Buoc 2/2: %d/%d, loi %d", i, #callers, #failed))
+        local ok, source = readSource(item, folder)
+        if ok then
+            good += 1
+            parts[#parts + 1] = "\n[" .. item.expr .. "]\n" .. callExcerpt(source)
+        else
+            failed[#failed + 1] = "-- " .. item.expr .. " | " .. string.sub(source, 1, 200)
+        end
+        -- Luu dan de lo game vang thi khong mat het
+        if writefile and i % 15 == 0 then pcall(writefile, CONFIG.AllFile, table.concat(parts, "\n")) end
+        task.wait()
+    end
+    parts[#parts + 1] = string.format("\n######## TONG KET ########\n-- %d script, %d co goi server, doc duoc %d, loi %d",
+        total, #callers, good, #failed)
+    for _, line in ipairs(failed) do parts[#parts + 1] = line end
+    if #failed > 0 then
+        -- Script khong dich duoc thi it nhat lay ten lenh tu hang so
+        local okCommands, commands = pcall(findCommands, function(i, n)
+            progress(string.format("Lay ten lenh bu: %d%%", math.floor(i / n * 100)))
+        end)
+        parts[#parts + 1] = "\n######## TEN LENH ########\n" .. tostring(okCommands and commands or "-- Loi: " .. tostring(commands))
+    end
+    return table.concat(parts, "\n"), good, #callers
+end
+
 ----------------------------------------------------------------- UI
 local view = "remote"
 local COLOR = {
@@ -689,7 +840,7 @@ make("UICorner", { CornerRadius = UDim.new(0, 8) }, frame)
 
 local bar = make("TextLabel", {
     Size = UDim2.new(1, 0, 0, 32), BackgroundColor3 = COLOR.bar, BorderSizePixel = 0, Active = true,
-    Text = "  BF Remote Tool v3", TextXAlignment = Enum.TextXAlignment.Left,
+    Text = "  BF Remote Tool v4", TextXAlignment = Enum.TextXAlignment.Left,
     TextColor3 = COLOR.text, Font = Enum.Font.GothamBold, TextSize = 14,
 }, frame)
 
@@ -841,18 +992,15 @@ tabButton = button("MODULE", 280, 38, 62, COLOR.bar, frame, function()
     setStatus(view == "module" and "Dang xem MODULE. Bam QUET hoac TIM QUEST" or "Dang xem REMOTE")
 end)
 
-button("TIM LENH", 152, 71, 92, COLOR.on, frame, function()
+button("LAY HET", 152, 71, 92, COLOR.on, frame, function()
     if scanning then return end
     scanning = true
-    setStatus("Dang doc code game...")
     task.spawn(function()
-        local ok, text, hits, total = pcall(findCommands, function(i, count)
-            setStatus(string.format("Dang doc %d%%", i / count * 100))
-        end)
+        local ok, text, good, total = pcall(collectAll, setStatus)
         scanning = false
         if not running then return end
-        if not ok then return setStatus("Loi tim lenh: " .. tostring(text)) end
-        setStatus(string.format("%d/%d ham goi server. %s", hits, total, export(CONFIG.CommandFile, text)))
+        if not ok then return setStatus("Loi: " .. tostring(text)) end
+        setStatus(string.format("XONG %d/%d script. %s", good, total, export(CONFIG.AllFile, text)))
     end)
 end)
 
