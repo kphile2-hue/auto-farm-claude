@@ -1,8 +1,8 @@
 --[[
-  Blox Fruits Auto Farm v11 - Delta X
+  Blox Fruits Auto Farm v12 - Delta X
   Target: Blox Fruits, GameId 994732206, PlaceVersion 479 (Sea 3).
 
-  Da chay trong game (30/12/2026): Auto Level (v7), menu + farm cua v9. Phan danh, gom, bay, CDK viet lai o v10, v11 CHUA test trong game.
+  Da chay trong game (30/12/2026): Auto Level (v7), menu + farm cua v9. Phan danh, gom, bay, CDK viet lai o v10-v12 CHUA test trong game.
 
   Lay tu code client da decompile (30/12/2026):
     - Quest       : require(ReplicatedStorage.Quests)[ten][so] = { LevelReq, Task = { [quai] = so luong } }
@@ -16,7 +16,8 @@
     - Trai cay    : CommF_("StoreFruit", tool:GetAttribute("OriginalName"), tool) -> true cat xong, so = kho day
     - Server      : ReplicatedStorage.__ServerBrowser("list" / "teleport", jobId); CommF_("TravelMain"/"TravelDressrosa"/"TravelZou")
     - Tui vat lieu: RF/JuiceNetworkRF({ Context = "GetRecipesAndMaterials" }).Materials
-    - Danh ca bay : CombatUtil.CanCharacterMeleeAoe -> 10 neu dang Buddha, con lai 1 quai moi don; nen v10 doi quai dau don lien tuc
+    - Danh ca bay : CombatUtil.CanCharacterMeleeAoe -> 10 neu dang Buddha, con lai 1 quai moi don.
+                    Code server khong xem duoc nen script tu do 4 kieu gui don (HIT_STYLES) va giu kieu lam bay quai mat mau nhanh nhat
     - Lay kiem    : CommF_("LoadItem", ten)
   Lay tu script CDK cu tren Scribd (nguoi dung gui 30/12/2026, chua kiem tren ban 479): bang CDK, ten quai va cach qua 6 thu thach.
   Lay tu script redz hub ma nguon mo (nguoi dung gui 30/12/2026): bang REDZ, lenh "Cousin" "Buy", "activateColor", ten Elite.
@@ -30,7 +31,7 @@ if not game:IsLoaded() then game.Loaded:Wait() end
 
 ----------------------------------------------------------------- CONFIG
 local CONFIG = {
-    Version            = "v11",
+    Version            = "v12",
     ExpectedGameId     = 994732206,
     TestedPlaceVersion = 479,       -- khac ban nay thi chi canh bao
     LoaderUrl          = "https://raw.githubusercontent.com/kphile2-hue/auto-farm-claude/main/Auto%20farm%20blox",
@@ -49,7 +50,10 @@ local CONFIG = {
     HeightDrops    = { 0, 1.5, 3 },
     MinHeight      = 1.5,
     FastHeights    = { 15, 11, 8, 15, 11, 8 }, -- dung tren dau quai; thu het hai vong ma khong trung moi ha xuong danh kieu thuong
-    FastLength     = 0.4,           -- thoi luong don danh thay trong log
+    TuneTime       = 2.5,           -- giay do moi kieu gui don
+    TuneSettle     = 0.5,           -- giay dau cua moi kieu khong tinh, vi con mau mat tre cua kieu truoc
+    MaxTargets     = 10,            -- so quai toi da moi nhip
+    MaxRemotes     = 120,           -- so lenh gui toi da moi giay
     FastCombo      = 4,
     FastRange      = 60,            -- chi gui don vao quai trong khoang nay
     BringRadius    = 300,           -- gom quai dang farm trong khoang nay
@@ -80,6 +84,16 @@ local SPEEDS = {                    -- every: giay giua hai nhip; burst: so don 
     { name = "Nhanh",  every = 0.06, burst = 2 },
     { name = "Tối đa", every = 0.03, burst = 4 },
 }
+
+-- Cach gui don cho ca bay. length: thoi luong bao cho server (nil = khong gui gi, nhu redz hub)
+-- whole: 1 don kem danh sach ca bay | hits: 1 don, moi con 1 phat | attacks: moi con 1 don 1 phat | turn: xoay vong tung con
+local HIT_STYLES = {
+    { name = "Cả bầy",      kind = "whole" },
+    { name = "Mỗi con 1 phát", kind = "hits", length = 0 },
+    { name = "Mỗi con 1 đòn",  kind = "attacks", length = 0 },
+    { name = "Xoay vòng",   kind = "turn", length = 0.4 },
+}
+local SAFE_STYLE = 4                -- kieu da trung trong game, dung khi chua do
 
 -- Nguon: script CDK cu tren Scribd
 local CDK = {
@@ -195,7 +209,7 @@ local options = {                   -- luu vao file, doi trong menu
     weapon = "Melee", mob = nil, material = "Conjured Cocoa", speed = 250, lift = 0,
     takeQuest = true, bring = true, fast = true, buso = true, attackSpeed = "Nhanh",
     buyGodhuman = true, autoSea = false, hopBoss = false, hopElite = false, portal = true, resume = true,
-    tweenFruit = false, autoStore = false, autoGacha = false, gacha = nil, visited = {},
+    tweenFruit = false, autoStore = false, autoGacha = false, gacha = nil, visited = {}, hitStyles = {},
 }
 local state = {
     alive = true, mode = nil, mobNames = {}, homes = {}, npcPos = {}, polls = {},
@@ -207,7 +221,7 @@ local state = {
     patrol = { site = 1, index = 1, since = 0 },
     attack = { step = 1, spent = 0, lastCall = 0, confirmed = false },
     fruitSkip = {}, storeSkip = {}, fruitText = "", hopping = false,
-    portalRest = {}, padAt = {}, eliteWait = nil,
+    tune = nil, tuneText = nil, sent = 0, lost = 0, portalRest = {}, padAt = {}, eliteWait = nil,
     learned = {}, hurt = setmetatable({}, { __mode = "k" }), turn = 0, strike = nil, holdTool = nil, flyPos = nil,
 }
 local connections, savedCollide, mobCollide = {}, {}, setmetatable({}, { __mode = "k" })
@@ -749,13 +763,15 @@ end
 -- Ghi lai mau tung con; true neu co con vua mat mau
 local function watchPack()
     local now, dropped = os.clock(), false
+    state.lost = 0
     for _, e in ipairs(state.pack) do
         local h = state.hurt[e.model]
         if not h then
             h = { hp = e.hum.Health, at = now, looseUntil = 0 }
             state.hurt[e.model] = h
         elseif e.hum.Health < h.hp then
-            dropped, h.at = true, now
+            dropped, h.at, h.hit = true, now, now
+            state.lost = state.lost + (h.hp - e.hum.Health)
         end
         h.hp = e.hum.Health
     end
@@ -859,31 +875,92 @@ local function hitPart(model)
     return nil
 end
 
+local function hitStyle()
+    local index = state.tune and state.tune.index or options.hitStyles[options.weapon]
+    return HIT_STYLES[index] or HIT_STYLES[SAFE_STYLE]
+end
+
+-- Do lan luot tung kieu gui don khi co tu 2 quai trong tam; kieu nao mat mau nhieu nhat thi luu lai
+local function tuneHits()
+    if options.hitStyles[options.weapon] or not state.attack.confirmed then return end
+    local now = os.clock()
+    local tune = state.tune
+    if (state.inRange or 0) < 2 then
+        if tune then tune.last = nil end        -- het bay thi tam dung, khong tinh gio
+        return
+    end
+    if not tune then
+        tune = { index = 1, spent = 0, damage = 0, scores = {} }
+        state.tune = tune
+    end
+    if tune.last then
+        tune.spent = tune.spent + math.min(now - tune.last, 0.5)
+        if tune.spent > CONFIG.TuneSettle then tune.damage = tune.damage + state.lost end
+    end
+    tune.last = now
+    if tune.spent < CONFIG.TuneTime then return end
+    tune.scores[tune.index] = tune.damage / (tune.spent - CONFIG.TuneSettle)
+    tune.index, tune.spent, tune.damage = tune.index + 1, 0, 0
+    if tune.index <= #HIT_STYLES then return end
+    local best, lines = SAFE_STYLE, {}
+    for i, style in ipairs(HIT_STYLES) do
+        if tune.scores[i] > tune.scores[best] then best = i end
+        table.insert(lines, style.name .. " " .. math.floor(tune.scores[i]))
+    end
+    options.hitStyles[options.weapon], state.tune = best, nil
+    state.tuneText = table.concat(lines, " | ")
+    print("[BF] Do kieu danh (mau mat moi giay):", state.tuneText, "-> dung", HIT_STYLES[best].name)
+    saveSettings()
+end
+
 local ATTACKS = {
-    -- Moi don server chi tinh con dau tien, nen moi don dau vao mot con khac trong bay
     fast = function()
         local _, _, root = getCharacter()
         local remote = netRemote("RE/RegisterAttack")
         local hits, now = {}, os.clock()
         for _, e in ipairs(root and state.pack or {}) do
             local part = e.model.Parent and e.hum.Health > 0 and hitPart(e.model)
-            if part and (part.Position - root.Position).Magnitude <= CONFIG.FastRange then
+            if part and #hits < CONFIG.MaxTargets and (part.Position - root.Position).Magnitude <= CONFIG.FastRange then
                 table.insert(hits, { e.model, part })
                 local h = state.hurt[e.model]
                 if h and not h.since then h.since = now end
             end
         end
+        state.inRange, state.sent = #hits, 0
         if #hits == 0 then return end
         useGameIdentity()
-        for _ = 1, attackSpeed().burst do
-            state.turn = state.turn % #hits + 1
+        local style = hitStyle()
+        local function register()
             state.combo = state.combo % CONFIG.FastCombo + 1
-            local others = {}
-            for i, hit in ipairs(hits) do
-                if i ~= state.turn then table.insert(others, hit) end
+            state.sent = state.sent + 1
+            if style.length then remote:FireServer(style.length, state.combo) else remote:FireServer() end
+        end
+        local function hit(part, others)
+            state.sent = state.sent + 1
+            gameData.sendHits(part, others)
+        end
+        state.turn = state.turn % #hits + 1
+        if style.kind == "whole" then
+            register()
+            hit(hits[state.turn][2], hits)
+        elseif style.kind == "hits" then
+            register()
+            for _, h in ipairs(hits) do hit(h[2], {}) end
+        elseif style.kind == "attacks" then
+            for _, h in ipairs(hits) do
+                register()
+                hit(h[2], {})
             end
-            remote:FireServer(CONFIG.FastLength, state.combo)
-            gameData.sendHits(hits[state.turn][2], others)
+        else
+            for _ = 1, attackSpeed().burst do
+                state.turn = state.turn % #hits + 1
+                local others = {}
+                for n, h in ipairs(hits) do
+                    if n ~= state.turn then table.insert(others, h) end
+                end
+                register()
+                hit(hits[state.turn][2], others)
+            end
         end
     end,
     gun = function()
@@ -1948,9 +2025,21 @@ local function fight(char, hum, root)
     if dist <= (far and CONFIG.FastRange or attackHeight() + 6) then
         state.strike = { tool = tool, at = os.clock() }
         trackAttack(dropped)
+        if step.kind == "fast" then tuneHits() end
     end
+    local count = ""
+    if step.kind == "fast" and #state.pack > 1 then
+        local hurting = 0
+        for _, e in ipairs(state.pack) do
+            local h = state.hurt[e.model]
+            if h and h.hit and os.clock() - h.hit < 0.6 then hurting = hurting + 1 end
+        end
+        count = "  •  " .. hurting .. "/" .. #state.pack .. " con"
+    end
+    local info = state.notice or state.extra or (state.quest and state.quest.label) or ""
+    if state.tune then info = "Đang dò kiểu đánh " .. state.tune.index .. "/" .. #HIT_STYLES .. ": " .. hitStyle().name end
     setStatus(target.model.Name .. " x" .. #state.pack .. (state.attack.confirmed and "  •  trúng: " or "  •  đang thử: ")
-        .. step.kind .. " " .. attackHeight() .. "\n" .. (state.notice or state.extra or (state.quest and state.quest.label) or ""))
+        .. step.kind .. " " .. attackHeight() .. count .. "\n" .. info)
 end
 
 local function farmStep()
@@ -1989,6 +2078,7 @@ local function setMode(key)
     state.boatSeen, state.boatSpot, state.cdkBossAsked, state.trialAt, state.boneAt = nil, nil, nil, nil, nil
     state.strike, state.holdTool, state.hurt = nil, nil, setmetatable({}, { __mode = "k" })
     restoreMobs()
+    state.tune, state.inRange = nil, 0
     resetAttack()
     restoreCollisionIfIdle()
     setStatus(key and MODES[key].label .. "\nĐang bắt đầu..." or "Đã tắt")
@@ -2067,7 +2157,7 @@ connect(RunService.Heartbeat, function()
     end
     for _, e in ipairs(state.pack) do
         local h = state.hurt[e.model]
-        if h and h.since and now - math.max(h.at, h.since) > CONFIG.GhostAfter and state.attack.confirmed and #state.pack > 1 then
+        if h and h.since and now - math.max(h.at, h.since) > CONFIG.GhostAfter and state.attack.confirmed and #state.pack > 1 and not state.tune then
             h.looseUntil, h.since = now + CONFIG.GhostRest, nil
         end
         if e.root.Parent and e.hum.Health > 0 and not (h and now < h.looseUntil) and owned(e.root) then
@@ -2386,6 +2476,7 @@ do
         return list
     end, function() return options.weapon end, function(name)
         options.weapon = name
+        state.tune = nil
         resetAttack()
     end)
     section(page, "TỰ ĐỘNG FARM")
@@ -2480,6 +2571,15 @@ do
         for _, s in ipairs(SPEEDS) do table.insert(list, { s.name, s.name }) end
         return list
     end, function() return options.attackSpeed end, function(name) options.attackSpeed = name end)
+    local style = button(page, "Kiểu gửi đòn", "-", "Dò lại", function()
+        options.hitStyles, state.tune, state.tuneText = {}, nil, nil
+        saveSettings()
+        setStatus("Sẽ dò lại kiểu đánh khi có từ 2 quái")
+    end)
+    table.insert(ui.watchers, function()
+        local picked = HIT_STYLES[options.hitStyles[options.weapon]]
+        style.Text = state.tune and "Đang dò: " .. hitStyle().name or picked and "Đang dùng: " .. picked.name or "Tự dò khi có từ 2 quái"
+    end)
     optionToggle(page, "bring", "Gom quái", "Kéo quái đang farm lại một chỗ")
     optionToggle(page, "buso", "Tự bật Buso")
     section(page, "DI CHUYỂN")
@@ -2580,7 +2680,7 @@ task.spawn(function()
     while state.alive do
         local strike, far = state.strike, isFar(attackStep().kind)
         if strike and os.clock() - strike.at < 0.5 then attack(strike.tool) end
-        task.wait(far and attackSpeed().every or CONFIG.AttackInterval)
+        task.wait(far and math.max(attackSpeed().every, state.sent / CONFIG.MaxRemotes) or CONFIG.AttackInterval)
     end
 end)
 
