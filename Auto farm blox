@@ -1,8 +1,8 @@
 --[[
-  Blox Fruits Auto Farm v10 - Delta X
+  Blox Fruits Auto Farm v11 - Delta X
   Target: Blox Fruits, GameId 994732206, PlaceVersion 479 (Sea 3).
 
-  Da chay trong game (30/12/2026): Auto Level (v7), menu + farm cua v9. Phan danh, gom, bay, CDK viet lai o v10 CHUA test trong game.
+  Da chay trong game (30/12/2026): Auto Level (v7), menu + farm cua v9. Phan danh, gom, bay, CDK viet lai o v10, v11 CHUA test trong game.
 
   Lay tu code client da decompile (30/12/2026):
     - Quest       : require(ReplicatedStorage.Quests)[ten][so] = { LevelReq, Task = { [quai] = so luong } }
@@ -19,6 +19,8 @@
     - Danh ca bay : CombatUtil.CanCharacterMeleeAoe -> 10 neu dang Buddha, con lai 1 quai moi don; nen v10 doi quai dau don lien tuc
     - Lay kiem    : CommF_("LoadItem", ten)
   Lay tu script CDK cu tren Scribd (nguoi dung gui 30/12/2026, chua kiem tren ban 479): bang CDK, ten quai va cach qua 6 thu thach.
+  Lay tu script redz hub ma nguon mo (nguoi dung gui 30/12/2026): bang REDZ, lenh "Cousin" "Buy", "activateColor", ten Elite.
+    Trong do requestEntrance da thay trong code game (AnimateEntrance: tra ve Vector3 thi dat nhan vat toi do), con lai chua doi chieu duoc.
   Lay tu wiki (khong co trong code game, script doi chieu lai voi bang quest luc chay): bang MATERIALS, GODHUMAN.
   Gia dinh, can xem lai trong game: ten boss trong BOSS, ten tool "God's Chalice" / "Sweet Chalice", khu "Castle on the Sea".
   Chay lai script se tu don ban cu.
@@ -28,7 +30,7 @@ if not game:IsLoaded() then game.Loaded:Wait() end
 
 ----------------------------------------------------------------- CONFIG
 local CONFIG = {
-    Version            = "v10",
+    Version            = "v11",
     ExpectedGameId     = 994732206,
     TestedPlaceVersion = 479,       -- khac ban nay thi chi canh bao
     LoaderUrl          = "https://raw.githubusercontent.com/kphile2-hue/auto-farm-claude/main/Auto%20farm%20blox",
@@ -50,7 +52,7 @@ local CONFIG = {
     FastLength     = 0.4,           -- thoi luong don danh thay trong log
     FastCombo      = 4,
     FastRange      = 60,            -- chi gui don vao quai trong khoang nay
-    BringRadius    = 200,           -- gom quai dang farm trong khoang nay
+    BringRadius    = 300,           -- gom quai dang farm trong khoang nay
     AnchorKeep     = 45,            -- con quai trong khoang nay quanh diem gom thi khong doi cho dung
     GhostAfter     = 3,             -- giay danh khong mat mau: quai keo ve la hinh ao, tha ra
     GhostRest      = 8,             -- giay khong keo con do nua
@@ -93,6 +95,46 @@ local CDK = {
     bonesPrice = 50,
 }
 
+-- Nguon: redz hub ma nguon mo
+local REDZ = {
+    seaOf = {
+        [2753915549] = 1, [85211729168715] = 1, [4442272183] = 2, [79091703265657] = 2,
+        [7449423635] = 3, [100117331123089] = 3,
+    },
+    portals = {     -- requestEntrance dich chuyen thang toi cac diem nay
+        { Vector3.new(-7894, 5547, -380), Vector3.new(-4607, 874, -1667), Vector3.new(61163, 11, 1819), Vector3.new(4050, -1, -1814) },
+        { Vector3.new(-390, 332, 673), Vector3.new(923, 126, 32852), Vector3.new(-6509, 83, -133) },
+        { Vector3.new(-12462, 375, -7552), Vector3.new(5657, 1013, -335), Vector3.new(-5036, 315, -3179) },
+    },
+    portalFrom = 2500,      -- xa hon nay moi dung cong
+    cakeDoor   = Vector3.new(-2097, 4776, -15013),
+    cakeWorld  = Vector3.new(-2009, 4533, -14937),
+    cakeDodge  = { "Ring", "Fist", "MochiSwirl" },      -- chieu cua Cake Prince: co trong _WorldOrigin thi chui xuong ne
+    dodgeDepth = -40,
+    castle     = Vector3.new(-5036, 315, -3179),
+    submarine  = Vector3.new(-16246, 38, 1376),
+    hakiColors = { ["Hot pink"] = "Winter Sky", ["Really red"] = "Pure Red", ["Oyster"] = "Snow White" },
+    padOff     = "Dark stone grey",
+    gacha      = { kind = "Cousin", args = { "Buy" } },
+    spots = {       -- cho quai o, chi dung khi khong thay NPC quest
+        {
+            ["Military Spy"] = Vector3.new(-5850, 77, 8848), ["Pirate"] = Vector3.new(-1211, 5, 3916),
+            ["Brute"] = Vector3.new(-1132, 15, 4293), ["Royal Soldier"] = Vector3.new(-7827, 5607, -1705),
+        },
+        {
+            ["Water Fighter"] = Vector3.new(-3352, 285, -10534), ["Factory Staff"] = Vector3.new(-507, 73, -126),
+            ["Lava Pirate"] = Vector3.new(-5234, 52, -4732), ["Mercenary"] = Vector3.new(-972, 73, 1419),
+            ["Marine Captain"] = Vector3.new(-2010, 73, -3326), ["Ship Deckhand"] = Vector3.new(911, 126, 33159),
+        },
+        {
+            ["Pirate Millionaire"] = Vector3.new(-289, 44, 5583), ["Pistol Billionaire"] = Vector3.new(-379, 74, 5928),
+            ["Dragon Crew Warrior"] = Vector3.new(5824, 51, -1106), ["Fishman Captain"] = Vector3.new(-10961, 332, -8914),
+            ["Chocolate Bar Battler"] = Vector3.new(744, 25, -12637), ["Jungle Pirate"] = Vector3.new(-11975, 332, -10620),
+        },
+    },
+}
+REDZ.sea = REDZ.seaOf[game.PlaceId]
+
 local WEAPONS = { "Melee", "Sword", "Gun", "Blox Fruit" }
 
 local BONE_QUESTS = { "HauntedQuest1", "HauntedQuest2" }
@@ -103,6 +145,7 @@ local BOSS = {                      -- chu thuong, so khop mot phan ten
     cdk   = { "cursed skeleton boss" },
     reaper = { "soul reaper" },
     queen = { "cake queen" },
+    elite = { "diablo", "deandre", "urban" },
 }
 
 -- Nguon: wiki. seas = sea co quai rot
@@ -117,8 +160,9 @@ local MATERIALS = {
     { name = "Vampire Fang",         seas = { 2 },       mobs = { "Vampire" } },
     { name = "Radioactive Material", seas = { 2 },       mobs = { "Factory Staff" } },
     { name = "Ectoplasm",            seas = { 2 },       mobs = { "Ship Deckhand", "Ship Engineer", "Ship Steward", "Ship Officer" } },
-    { name = "Scrap Metal",          seas = { 1, 2, 3 }, mobs = { "Jungle Pirate", "Mercenary", "Gladiator", "Brute", "Pirate" } },
-    { name = "Leather",              seas = { 1, 2, 3 }, mobs = { "Jungle Pirate", "Mercenary", "Gladiator", "Brute", "Pirate" } },
+    { name = "Scrap Metal",          seas = { 1, 2, 3 }, mobs = { "Jungle Pirate", "Pirate Millionaire", "Mercenary", "Gladiator", "Brute", "Pirate" } },
+    { name = "Leather",              seas = { 1, 2, 3 }, mobs = { "Jungle Pirate", "Marine Captain", "Mercenary", "Gladiator", "Brute", "Pirate" } },
+    { name = "Gunpowder",            seas = { 3 },       mobs = { "Pistol Billionaire" } },
     { name = "Angel Wings",          seas = { 1 },       mobs = { "God's Guard", "Shanda", "Royal Squad", "Royal Soldier" } },
 }
 local GODHUMAN = { { "Dragon Scale", 10 }, { "Fish Tail", 20 }, { "Mystic Droplet", 10 }, { "Magma Ore", 20 } }
@@ -150,7 +194,7 @@ local gameData = { quests = nil, guide = nil, combat = nil, sendHits = nil, item
 local options = {                   -- luu vao file, doi trong menu
     weapon = "Melee", mob = nil, material = "Conjured Cocoa", speed = 250, lift = 0,
     takeQuest = true, bring = true, fast = true, buso = true, attackSpeed = "Nhanh",
-    buyGodhuman = true, autoSea = false, hopBoss = false, resume = true,
+    buyGodhuman = true, autoSea = false, hopBoss = false, hopElite = false, portal = true, resume = true,
     tweenFruit = false, autoStore = false, autoGacha = false, gacha = nil, visited = {},
 }
 local state = {
@@ -163,6 +207,7 @@ local state = {
     patrol = { site = 1, index = 1, since = 0 },
     attack = { step = 1, spent = 0, lastCall = 0, confirmed = false },
     fruitSkip = {}, storeSkip = {}, fruitText = "", hopping = false,
+    portalRest = {}, padAt = {}, eliteWait = nil,
     learned = {}, hurt = setmetatable({}, { __mode = "k" }), turn = 0, strike = nil, holdTool = nil, flyPos = nil,
 }
 local connections, savedCollide, mobCollide = {}, {}, setmetatable({}, { __mode = "k" })
@@ -388,8 +433,7 @@ local function submarineWorker()
             if typeof(npc) == "Instance" and npc.Name == "Submarine Worker" then worker = npc break end
         end
     end
-    worker = worker or resolvePath({ "Workspace", "Map", "TikiOutpost" })
-    if not worker then return nil end
+    if not worker then return REDZ.sea == 3 and REDZ.submarine or nil end
     return worker:IsA("BasePart") and worker.Position or worker:GetPivot().Position
 end
 
@@ -454,7 +498,8 @@ local function mobSpot(mob)
     end
     local folder = resolvePath(CONFIG.EnemyFolderPath)
     local model = folder and folder:FindFirstChild(mob)
-    return model and model:IsA("Model") and model:GetPivot().Position or nil
+    if model and model:IsA("Model") then return model:GetPivot().Position end
+    return REDZ.spots[REDZ.sea] and REDZ.spots[REDZ.sea][mob] or nil
 end
 
 ----------------------------------------------------------------- QUEST STATUS
@@ -971,6 +1016,28 @@ local function flyTo(rootPos, pos, text)
     return dist <= 6
 end
 
+-- Duong xa: nho cong dich chuyen cua game roi moi bay not. Cong nao server khong cho thi nghi 2 phut
+local function takePortal(root)
+    local goal, best, bestDist = state.goal, nil, math.huge
+    if not (options.portal and goal) then return end
+    local direct = (root.Position - goal).Magnitude
+    if direct < REDZ.portalFrom then return end
+    for i, p in ipairs(REDZ.portals[REDZ.sea] or {}) do
+        local d = (p - goal).Magnitude
+        if d < bestDist and os.clock() > (state.portalRest[i] or 0) then best, bestDist = i, d end
+    end
+    if not best or bestDist > direct * 0.6 then return end
+    local spot = REDZ.portals[REDZ.sea][best]
+    state.goal = root.Position          -- dung yen tren khong trong luc cho server
+    local ok, reply = ask("requestEntrance", spot)
+    if typeof(reply) == "Vector3" then root.CFrame, state.flyPos = CFrame.new(reply), nil end
+    task.wait(0.6)
+    local came = (root.Position - spot).Magnitude < 800
+    state.portalRest[best] = os.clock() + (came and 15 or 120)
+    print("[BF] requestEntrance", best, ok, came and "OK" or "khong duoc")
+    state.goal = goal
+end
+
 local function idle(text)
     state.goal, state.pack, state.anchor = nil, {}, nil
     setStatus(text)
@@ -1003,16 +1070,15 @@ local function hopServer()
         setStatus("Đang tìm server...")
         local browser = resolvePath({ "ReplicatedStorage", "__ServerBrowser" })
         local ok, list, current = askRemote(browser, "list")
-        local servers = {}
+        local servers, seen = {}, {}
         for job, info in next, ok and type(list) == "table" and list or {} do
-            if type(job) == "string" and type(info) == "table" and job ~= current and job ~= game.JobId
-                and not table.find(options.visited, job) then
-                table.insert(servers, { job = job, count = tonumber(info.Count) or 99 })
+            if type(job) == "string" and type(info) == "table" and job ~= current and job ~= game.JobId then
+                table.insert(table.find(options.visited, job) and seen or servers, { job = job, count = tonumber(info.Count) or 99 })
             end
         end
+        if #servers == 0 then servers, options.visited = seen, {} end   -- da ghe het thi quay lai tu dau
         table.sort(servers, function(a, b) return a.count < b.count end)
         if #servers == 0 then
-            options.visited = {}
             setStatus("Không lấy được danh sách server\n" .. (ok and "" or tostring(list)))
         else
             local pick = servers[math.random(1, math.min(5, #servers))]
@@ -1142,40 +1208,42 @@ local function farmGroup(rootPos, questNames)
     return false
 end
 
--- Cong vao cho Cake Prince: vat co chu "mirror" trong map Cake
-local function cakePortal()
-    local cake = resolvePath({ "Workspace", "Map", "CakeLoaf" })
-    for _, o in ipairs(cake and cake:GetDescendants() or {}) do
-        if string.find(string.lower(o.Name), "mirror", 1, true) then
-            if o:IsA("BasePart") then return o.Position end
-            if o:IsA("Model") then return o:GetPivot().Position end
-        end
-    end
+-- true / false = guong da mo / chua; nil = khu Cake chua tai
+local function mirrorOpen()
+    local glass = resolvePath({ "Workspace", "Map", "CakeLoaf", "BigMirror", "Other" })
+    if glass and glass:IsA("BasePart") then return glass.Transparency == 0 end
     return nil
 end
 
 local function thinkCake(rootPos)
     local boss = huntBoss(rootPos, BOSS.cake)
-    if boss then return boss == "move" end
+    if boss then
+        state.cakeEnterAt = nil
+        return boss == "move"
+    end
     local p = poll("cake", 8, function() return commF():InvokeServer("CakePrinceSpawner", true) end)
     local text = type(p.value) == "string" and plain(p.value) or nil
     if text and text ~= state.cakeText then
         state.cakeText = text
         print("[BF] CakePrinceSpawner:", text)
     end
-    if text and string.find(text, "open the portal now", 1, true) and os.clock() - (state.cakeOpenAt or -99) > 30 then
-        state.cakeOpenAt, state.cakeEnterUntil = os.clock(), os.clock() + 45
+    local now = os.clock()
+    if text and string.find(text, "open the portal now", 1, true) and now - (state.cakeOpenAt or -99) > 30 then
+        state.cakeOpenAt = now
         task.spawn(function()
             local ok, reply = ask("CakePrinceSpawner")
             print("[BF] Goi Cake Prince:", ok, tostring(reply))
         end)
     end
     state.extra = text
-    if state.cakeEnterUntil and os.clock() < state.cakeEnterUntil then
-        local portal = cakePortal()
-        if portal then
-            state.goal, state.lookDown = portal, false
-            setStatus("Boss đã gọi, đang vào cổng\n" .. (text or ""))
+    -- Guong mo ma chua thay boss: vao the gioi trong guong. Vao 60 giay van khong co thi ra farm tiep
+    local open = mirrorOpen()
+    if open == false then state.cakeEnterAt = nil end
+    if open or now - (state.cakeOpenAt or -99) < 45 then
+        state.cakeEnterAt = state.cakeEnterAt or now
+        if now - state.cakeEnterAt < 60 then
+            poll("cakeDoor", 10, function() return commF():InvokeServer("requestEntrance", REDZ.cakeDoor) end)
+            flyTo(rootPos, REDZ.cakeWorld, "Gương đã mở, đang vào chỗ boss")
             return true
         end
     end
@@ -1542,10 +1610,44 @@ local function thinkGodhuman()
     return idle("Godhuman: " .. (text ~= "" and text or "không rõ còn thiếu gì"))
 end
 
+local function hasChalice() return hasTool("God's Chalice") or hasTool("Sweet Chalice") end
+
+-- Elite Hunter: nhan nhiem vu, danh Diablo / Deandre / Urban
+local function thinkElite(rootPos)
+    if hasTool("God's Chalice") and state.mode == "elite" then return idle("Đã có God's Chalice trong túi\nBật Dough King hoặc rip_indra để dùng") end
+    local p = poll("elite", 20, function()
+        local reply = commF():InvokeServer("EliteHunter")
+        if type(reply) == "string" and reply ~= state.eliteText then
+            state.eliteText = reply
+            print("[BF] EliteHunter:", plain(reply))
+        end
+        return reply
+    end)
+    local boss = huntBoss(rootPos, BOSS.elite)
+    if boss then
+        state.eliteWait, state.extra = nil, "Elite Hunter, tìm God's Chalice"
+        return boss == "move"
+    end
+    if p.count == 0 then return idle("Đang hỏi Elite Hunter...") end
+    state.eliteWait = state.eliteWait or os.clock()
+    local waited = os.clock() - state.eliteWait
+    if options.hopElite and not hasChalice() and waited > CONFIG.HopWait then
+        state.eliteWait = nil
+        hopServer()
+    end
+    if state.hopping then
+        state.goal = nil
+        return true
+    end
+    return idle("Server này đang hết Elite\n" .. (options.hopElite and "Đổi server sau " .. math.max(0, math.floor(CONFIG.HopWait - waited)) .. " giây"
+        or "Chờ Elite ra lại, hoặc bật Hết Elite thì đổi server"))
+end
+
 local function thinkDough(rootPos)
     if findBoss({ "dough king" }) or hasTool("Sweet Chalice") then return thinkCake(rootPos) end
     local cocoa = materialCount("Conjured Cocoa")
-    if hasTool("God's Chalice") and (cocoa == nil or cocoa >= 10) and os.clock() - (state.chaliceAt or -99) > 60 then
+    local chalice = hasTool("God's Chalice")
+    if chalice and (cocoa == nil or cocoa >= 10) and os.clock() - (state.chaliceAt or -99) > 60 then
         state.chaliceAt = os.clock()
         local ok, reply = ask("SweetChaliceNpc")
         state.chaliceText = plain(reply)
@@ -1553,11 +1655,56 @@ local function thinkDough(rootPos)
         return true
     end
     if cocoa and cocoa >= 10 then
-        return idle(hasTool("God's Chalice") and "Đổi Sweet Chalice: " .. tostring(state.chaliceText)
-            or "Đủ Cocoa, còn thiếu God's Chalice\nCó chén trong túi thì script tự chạy tiếp")
+        if not chalice then return thinkElite(rootPos) end
+        return idle("Đổi Sweet Chalice\n" .. tostring(state.chaliceText))
     end
     if farmMaterial("Conjured Cocoa") == "sea" then return needSea("Conjured Cocoa") end
     return false
+end
+
+-- Bat 3 o haki mau quanh be. Tra ve true khi con o chua sang
+local function lightPads(rootPos, circle)
+    for _, pad in ipairs(circle:GetChildren()) do
+        local lamp = pad:IsA("BasePart") and pad:FindFirstChild("Part")
+        if lamp and lamp.BrickColor.Name == REDZ.padOff then
+            local color = REDZ.hakiColors[pad.BrickColor.Name]
+            if not color then return idle("Ô màu lạ: " .. pad.BrickColor.Name .. "\nGửi tớ tên màu này") end
+            poll("haki " .. color, 6, function() return commF():InvokeServer("activateColor", color) end)
+            local char, _, root = getCharacter()
+            if char then useBuso(char) end
+            state.goal, state.lookDown = pad.Position, false
+            local dist = (rootPos - pad.Position).Magnitude
+            if dist < 6 then
+                state.padAt[color] = state.padAt[color] or os.clock()
+                if firetouchinterest and root then
+                    pcall(firetouchinterest, root, pad, 0)
+                    pcall(firetouchinterest, root, pad, 1)
+                end
+            end
+            local stuck = state.padAt[color] and os.clock() - state.padAt[color] > 10
+            setStatus("Bật ô haki " .. color .. (stuck and "\nChưa sáng, chắc cậu chưa mua màu này" or "\nCòn " .. math.floor(dist) .. " stud"))
+            return true
+        end
+    end
+    return false
+end
+
+local function summonIndra(rootPos)
+    local altar = resolvePath({ "Workspace", "Map", "Boat Castle", "Summoner" })
+    local circle = altar and altar:FindFirstChild("Circle")
+    if not circle or #circle:GetChildren() == 0 then
+        if flyTo(rootPos, REDZ.castle, "Có God's Chalice, tới Castle on the Sea") then setStatus("Không thấy bệ triệu hồi\nChờ đảo tải xong") end
+        return true
+    end
+    if lightPads(rootPos, circle) then return true end
+    local spot = altar:FindFirstChild("Detection")
+    if not (spot and spot:IsA("BasePart")) then return idle("3 ô haki đã sáng\nKhông thấy chỗ đặt chén, cậu cầm chén đặt tay nha") end
+    local char, hum = getCharacter()
+    state.holdTool = "God's Chalice"
+    if char then equipWeapon(char, hum) end
+    state.goal, state.lookDown = spot.Position, false
+    setStatus("3 ô haki đã sáng\nĐang đặt God's Chalice")
+    return true
 end
 
 local function thinkIndra(rootPos)
@@ -1566,21 +1713,21 @@ local function thinkIndra(rootPos)
         state.bossWait = nil
         return boss == "move"
     end
+    if hasTool("God's Chalice") then return summonIndra(rootPos) end
+    if not options.hopBoss then return thinkElite(rootPos) end
     state.bossWait = state.bossWait or os.clock()
     local waited = os.clock() - state.bossWait
-    if options.hopBoss and waited > CONFIG.HopWait then
+    if waited > CONFIG.HopWait and not hasChalice() then
         hopServer()
         state.bossWait = os.clock()
+    end
+    if state.hopping then
         state.goal = nil
         return true
     end
-    local castle = placeNamed("castle on the sea")
-    if castle then
-        flyTo(rootPos, castle + Vector3.new(0, 150, 0), "Chờ rip_indra ở Castle on the Sea")
-        if options.hopBoss then setStatus("Chưa thấy rip_indra\nĐổi server sau " .. math.floor(CONFIG.HopWait - waited) .. " giây") end
-        return true
-    end
-    return idle("Server này chưa có rip_indra")
+    flyTo(rootPos, REDZ.castle + Vector3.new(0, 150, 0), "")
+    setStatus("Server này chưa có rip_indra\nĐổi server sau " .. math.max(0, math.floor(CONFIG.HopWait - waited)) .. " giây")
+    return true
 end
 
 local MODES = {
@@ -1613,6 +1760,7 @@ local MODES = {
     end },
     dough = { label = "Auto Dough King", think = thinkDough, needs = CAKE_QUESTS },
     indra = { label = "Auto rip_indra", think = thinkIndra },
+    elite = { label = "Farm Elite Hunter", think = thinkElite },
     godhuman = { label = "Auto Godhuman", think = thinkGodhuman },
     cdk = { label = "Auto CDK", think = thinkCdk },
 }
@@ -1676,11 +1824,12 @@ local function storeFruit(char, hum)
                     return false
                 end
                 setStatus("Đang cất " .. tool.Name)
-                if tool.Parent ~= char then
+                local ok, reply = ask("StoreFruit", original, tool)
+                if reply ~= true and type(reply) ~= "number" and tool.Parent ~= char and tool.Parent then
                     hum:EquipTool(tool)
                     task.wait(0.4)
+                    ok, reply = ask("StoreFruit", original, tool)
                 end
-                local ok, reply = ask("StoreFruit", original, tool)
                 print("[BF] StoreFruit", original, ok, tostring(reply))
                 state.storeSkip[tool] = os.clock() + (type(reply) == "number" and 600 or 30)
                 state.storeText = reply == true and "Đã cất " .. tool.Name
@@ -1693,7 +1842,7 @@ local function storeFruit(char, hum)
     return false
 end
 
--- Lenh quay cua game khong nam trong code minh co: nho lai lenh luc nguoi choi quay tay mot lan
+-- Mac dinh dung lenh trong redz hub; khong an thi bam "Hoc lenh" roi quay tay mot lan de script nho lenh that
 local function learnGacha(remote, first, ...)
     local rest = table.pack(...)
     if remote == commF() and first == "Cousin" and rest.n >= 1 then
@@ -1732,11 +1881,7 @@ end
 
 local function gachaStep()
     if not options.autoGacha then return end
-    local g = options.gacha
-    if not g then
-        state.gachaText = "Quay tay 1 lần ở NPC gacha, script nhớ lệnh rồi tự quay"
-        return
-    end
+    local g = options.gacha or REDZ.gacha
     if os.clock() - (state.gachaAt or -math.huge) < CONFIG.GachaEvery then return end
     state.gachaAt = os.clock()
     task.spawn(function()
@@ -1758,6 +1903,14 @@ end
 ----------------------------------------------------------------- FARM LOOP
 local function restoreCollisionIfIdle()
     if not state.goal and next(savedCollide) then restoreCollision() end
+end
+
+local function cakeSkill()
+    local origin = resolvePath({ "Workspace", "_WorldOrigin" })
+    for _, name in ipairs(REDZ.cakeDodge) do
+        if origin and origin:FindFirstChild(name) then return true end
+    end
+    return false
 end
 
 local function fight(char, hum, root)
@@ -1787,7 +1940,9 @@ local function fight(char, hum, root)
     end
 
     -- Danh thuong thi don bam huong nguoi nen phai cui xuong; danh nhanh thi dung thang cho khoi rung
-    state.goal, state.lookDown = state.anchor + Vector3.new(0, attackHeight(), 0), not far
+    local dodge = sameName(target.model.Name, BOSS.cake) and cakeSkill()
+    state.goal = state.anchor + Vector3.new(0, dodge and REDZ.dodgeDepth or attackHeight(), 0)
+    state.lookDown = not far
     local dropped = watchPack()
     local dist = (root.Position - target.root.Position).Magnitude
     if dist <= (far and CONFIG.FastRange or attackHeight() + 6) then
@@ -1818,9 +1973,10 @@ local function farmStep()
     state.extra, state.holdTool = nil, nil
     if mode.think(root.Position) then
         state.strike = nil
-        return
+    elseif MODES[state.mode] == mode then
+        fight(char, hum, root)
     end
-    if MODES[state.mode] == mode then fight(char, hum, root) end
+    if MODES[state.mode] == mode then takePortal(root) end
 end
 
 local function setMode(key)
@@ -1829,7 +1985,7 @@ local function setMode(key)
     state.quest, state.notice, state.extra, state.blacklist, state.polls = nil, nil, nil, {}, {}
     state.questFails, state.questBusyUntil, state.questTry = 0, 0, state.questTry + 1
     state.submarine = { status = nil, askedAt = 0, busyUntil = 0, tries = 0 }
-    state.cakeOpenAt, state.cakeEnterUntil, state.chaliceAt, state.bossWait = nil, nil, nil, nil
+    state.cakeOpenAt, state.cakeEnterAt, state.chaliceAt, state.bossWait, state.eliteWait, state.padAt = nil, nil, nil, nil, nil, {}
     state.boatSeen, state.boatSpot, state.cdkBossAsked, state.trialAt, state.boneAt = nil, nil, nil, nil, nil
     state.strike, state.holdTool, state.hurt = nil, nil, setmetatable({}, { __mode = "k" })
     restoreMobs()
@@ -1921,6 +2077,7 @@ connect(RunService.Heartbeat, function()
                     part.CanCollide = false     -- khong thi ca bay de len nhau roi bat tung ra
                 end
             end
+            if e.hum.WalkSpeed ~= 0 then e.hum.WalkSpeed = 0 end
             e.root.CFrame = CFrame.new(state.anchor)
             e.root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
         end
@@ -2279,9 +2436,12 @@ end
 do
     local page = newPage("Stack Farm", 2)
     section(page, "BOSS")
-    modeToggle(page, "indra", "Đánh khi server đã có boss, chưa tự triệu hồi")
-    optionToggle(page, "hopBoss", "Đổi server tìm rip_indra", "Chờ " .. CONFIG.HopWait .. " giây không thấy thì đổi")
-    modeToggle(page, "dough", "Cần sẵn God's Chalice, tự farm 10 Cocoa")
+    modeToggle(page, "indra", "Tự kiếm chén, bật 3 màu haki, gọi rồi đánh")
+    optionToggle(page, "hopBoss", "Đổi server tìm rip_indra", "Tìm server có sẵn boss, khỏi tự gọi")
+    modeToggle(page, "dough", "Tự farm 10 Cocoa, kiếm chén, gọi rồi đánh")
+    section(page, "GOD'S CHALICE")
+    modeToggle(page, "elite", "Đánh Elite tới khi ra God's Chalice")
+    optionToggle(page, "hopElite", "Hết Elite thì đổi server", "Có chén trong túi thì không tự đổi")
     section(page, "GODHUMAN")
     modeToggle(page, "godhuman", "Tự xem còn thiếu gì rồi farm vật liệu đó")
     optionToggle(page, "buyGodhuman", "Đủ đồ thì tự mua", "Tốn $5.000.000 và 5.000 fragment")
@@ -2300,17 +2460,14 @@ do
     section(page, "GACHA")
     optionToggle(page, "autoGacha", "Tự quay trái", "Tốn Beli, thử lại mỗi " .. CONFIG.GachaEvery / 60 .. " phút", function()
         state.gachaAt = nil
-        if options.autoGacha and not options.gacha and not watchGacha() then
-            state.gachaText = "Delta không cho theo dõi lệnh quay"
-        end
     end)
-    local gacha = button(page, "Lệnh quay", "-", "Học lại", function()
-        options.gacha, state.gachaText = nil, nil
-        watchGacha()
+    local gacha = button(page, "Lệnh quay", "-", "Học lệnh", function()
+        options.gacha = nil
+        state.gachaText = watchGacha() and "Giờ quay tay 1 lần để script nhớ lệnh" or "Delta không cho theo dõi lệnh quay"
         saveSettings()
     end)
     table.insert(ui.watchers, function()
-        gacha.Text = state.gachaText or (options.gacha and "Đã nhớ lệnh quay" or "Chưa biết, quay tay 1 lần để script nhớ")
+        gacha.Text = state.gachaText or (options.gacha and "Đã nhớ lệnh quay" or "Đang dùng lệnh có sẵn")
     end)
 end
 
@@ -2326,6 +2483,7 @@ do
     optionToggle(page, "bring", "Gom quái", "Kéo quái đang farm lại một chỗ")
     optionToggle(page, "buso", "Tự bật Buso")
     section(page, "DI CHUYỂN")
+    optionToggle(page, "portal", "Dùng cổng dịch chuyển", "Đi xa thì qua cổng của game cho nhanh")
     stepper(page, "Tốc độ bay", function() return tostring(options.speed) end, function(d)
         options.speed = math.clamp(options.speed + d * 25, 50, 350)
     end)
