@@ -11,6 +11,12 @@ local CONFIG = {
     ExpectedGameId  = nil,  -- so GameId in ra console; dat de khoa dung game
     -- Lay tu script cong khai tren GitHub, chua xac nhan tren v31.0.3
     EnemyFolderPath = { "Workspace", "Enemies" },
+    -- NPC thay trong video ngay 30/12/2026, khong bao gio danh
+    IgnoreNames = {
+        ["Blox Fruit Dealer"] = true, ["Set Home Point"] = true,
+        ["Bounty/Honor Expert"] = true, ["Titles Specialist"] = true,
+        ["Blox Fruit Gacha"] = true,
+    },
     Quest = {               -- nil = hoc bang nut "Ghi quest"
         RemotePath  = nil,  -- vd {"ReplicatedStorage","Folder","RemoteName"}
         Args        = nil,  -- bang tham so InvokeServer
@@ -86,6 +92,16 @@ local function mobParts(model)
 end
 
 ----------------------------------------------------------------- MOBS
+-- Loc NPC: theo ten, va theo nut tuong tac (quai thuong khong co)
+local function enemyParts(model)
+    if CONFIG.IgnoreNames[model.Name] then return nil end
+    if model:FindFirstChildWhichIsA("ProximityPrompt", true)
+        or model:FindFirstChildWhichIsA("ClickDetector", true) then
+        return nil
+    end
+    return mobParts(model)
+end
+
 local function scanMobs()
     -- Chi quet folder quai: khong do ca map nua vi se dinh NPC (shop, gacha...)
     local folder = resolvePath(CONFIG.EnemyFolderPath)
@@ -103,7 +119,7 @@ local function scanMobs()
     local nearest, sums = {}, {}
     for folder in pairs(containers) do
         for _, m in ipairs(folder:GetChildren()) do
-            local hum, root = mobParts(m)
+            local hum, root = enemyParts(m)
             if hum and hum.Health > 0 then
                 local dist = myRoot and (root.Position - myRoot.Position).Magnitude or 0
                 if not nearest[m.Name] or dist < nearest[m.Name] then nearest[m.Name] = dist end
@@ -138,7 +154,7 @@ local function findTarget(name, from)
         if folder.Parent then
             for _, m in ipairs(folder:GetChildren()) do
                 if m.Name == name then
-                    local hum, root = mobParts(m)
+                    local hum, root = enemyParts(m)
                     if hum and hum.Health > 0 then
                         local d = (root.Position - from).Magnitude
                         if d < bestDist then best, bestRoot, bestDist = m, root, d end
@@ -363,6 +379,10 @@ local function farmStep()
         setStatus("Cho " .. name .. " hoi sinh...")
         return
     end
+    if state.lastTarget ~= mob then
+        state.lastTarget = mob
+        print("[BF] Muc tieu:", mob:GetFullName())
+    end
     state.goal = mobRoot.Position + Vector3.new(0, CONFIG.Height, 0)
     state.lookDown = true
     if (root.Position - state.goal).Magnitude < 6 then attack(tool) end
@@ -458,7 +478,7 @@ local function make(class, text, x, y, w, h)
     return o
 end
 
-local title   = make("TextLabel", "BF Auto Farm (keo o day)", 4, 4, 232, 22)
+local title   = make("TextLabel", "BF Farm v3 - chi quai (keo)", 4, 4, 232, 22)
 local status  = make("TextLabel", "Dung gan bai quai roi bam Quet", 4, 30, 232, 46)
 local bScan   = make("TextButton", "Quet", 4, 80, 148, 28)
 local bClose  = make("TextButton", "Dong", 156, 80, 80, 28)
@@ -522,26 +542,3 @@ end)
 connect(UserInput.InputChanged, function(input)
     if dragStart and (input.UserInputType == Enum.UserInputType.Touch
         or input.UserInputType == Enum.UserInputType.MouseMovement) then
-        local d = input.Position - dragStart
-        frame.Position = frameStart + UDim2.fromOffset(d.X, d.Y)
-    end
-end)
-connect(UserInput.InputEnded, function(input)
-    if input.UserInputType == Enum.UserInputType.Touch
-        or input.UserInputType == Enum.UserInputType.MouseButton1 then
-        dragStart = nil
-    end
-end)
-
-local function destroy()
-    state.alive, state.farming, state.recording = false, false, false
-    if env.BF_Hook then env.BF_Hook.listener = nil end
-    for _, c in ipairs(connections) do c:Disconnect() end
-    restoreCollision()
-    if gui then gui:Destroy() end
-    env.BF_Farm = nil
-end
-
-onTap(bClose, destroy)
-env.BF_Farm = { destroy = destroy }
-loadQuestOverride()
