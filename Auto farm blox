@@ -1,15 +1,16 @@
 --[[
   Blox Fruits Auto Farm - Delta X
-  Target: Blox Fruits Update 31 (24/12/2026). CHUA test trong game.
-  Khong hardcode ten quai / quest / remote: script tu quet va "hoc" trong game.
+  Target: Blox Fruits v31.0.3 (Sea 3). Ban sua loi quet nham NPC: CHUA test lai.
+  Quai lay tu Workspace.Enemies; quest / remote thi "hoc" trong game.
   Chay lai script se tu don ban cu.
 ]]
 
 ----------------------------------------------------------------- CONFIG
--- Target: Update 31. nil = chua dat (unset).
+-- Target: v31.0.3. nil = chua dat (unset).
 local CONFIG = {
     ExpectedGameId  = nil,  -- so GameId in ra console; dat de khoa dung game
-    EnemyFolderPath = nil,  -- vd {"Workspace","TenFolder"}; nil = tu do
+    -- Lay tu script cong khai tren GitHub, chua xac nhan tren v31.0.3
+    EnemyFolderPath = { "Workspace", "Enemies" },
     Quest = {               -- nil = hoc bang nut "Ghi quest"
         RemotePath  = nil,  -- vd {"ReplicatedStorage","Folder","RemoteName"}
         Args        = nil,  -- bang tham so InvokeServer
@@ -86,21 +87,17 @@ end
 
 ----------------------------------------------------------------- MOBS
 local function scanMobs()
-    local containers = {}
-    local override = resolvePath(CONFIG.EnemyFolderPath)
-    if CONFIG.EnemyFolderPath and not override then
-        setStatus("EnemyFolderPath sai, kiem tra CONFIG")
+    -- Chi quet folder quai: khong do ca map nua vi se dinh NPC (shop, gacha...)
+    local folder = resolvePath(CONFIG.EnemyFolderPath)
+    if not folder then
+        setStatus("Khong thay folder quai, kiem tra EnemyFolderPath")
+        warn("[BF] Folder trong Workspace:")
+        for _, child in ipairs(workspace:GetChildren()) do
+            if child:IsA("Folder") then print("[BF]  ", child.Name) end
+        end
         return
     end
-    if override then
-        containers[override] = true
-    else
-        for _, d in ipairs(workspace:GetDescendants()) do
-            if d:IsA("Humanoid") and d.Parent and d.Parent.Parent and mobParts(d.Parent) then
-                containers[d.Parent.Parent] = true
-            end
-        end
-    end
+    local containers = { [folder] = true }
 
     local _, _, myRoot = getCharacter()
     local nearest, sums = {}, {}
@@ -128,7 +125,11 @@ local function scanMobs()
     for i, name in ipairs(names) do
         if name == previous then state.selected = i end
     end
-    setStatus("Tim thay " .. #names .. " loai (gom ca NPC). Chon bang < >")
+    if #names == 0 then
+        setStatus("Khong co quai gan day. Ra bai quai roi Quet lai")
+    else
+        setStatus("Tim thay " .. #names .. " loai quai. Chon bang < >")
+    end
 end
 
 local function findTarget(name, from)
