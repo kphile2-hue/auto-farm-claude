@@ -1,6 +1,7 @@
 --[[
-  Blox Fruits Auto Farm v7 - Delta X
-  Target: Blox Fruits Sea 3, GameId 994732206, PlaceVersion 479. CHUA test trong game.
+  Blox Fruits Auto Farm v8 - Delta X
+  Target: Blox Fruits Sea 3, GameId 994732206, PlaceVersion 479.
+  Auto LV + kieu danh "game" da chay trong game (v7, 30/12/2026). Gom quai + danh nhanh CHUA test trong game.
   Nguon: log BF Remote Tool + code client da decompile ngay 30/12/2026.
     - Quest      : require(ReplicatedStorage.Quests)[ten][so] = { LevelReq, Task = { [quai] = so luong } }
     - Nhan quest : CommF_:InvokeServer("StartQuest", ten, so) -> 0 nhan, 1 loi, 2 da lam, 3 dang co, so khac = level can
@@ -8,6 +9,7 @@
     - Quest dang lam : GuideModule.Data.QuestData, cap nhat qua Remotes.QuestUpdate
     - NPC        : GuideModule.Data.NPCList[Instance].InternalQuestName
     - Danh       : Controllers.CombatController:Attack(tool), hitbox bam sat nguoi nen phai dung gan quai
+    - Danh nhanh : RE/RegisterAttack(thoi luong, combo) roi Global.SendHitsToServer(part, { {quai, part}, ... })
     - Dao Submerged nam duoi bien, phai di tau ngam: RF/SubmarineWorkerSpeak
       "AskKilledTikiBoss" -> true thi "TravelToSubmergedIsland", dung canh NPC "Submarine Worker"
   Chay lai script se tu don ban cu.
@@ -24,13 +26,24 @@ local CONFIG = {
         ["Blox Fruit Gacha"] = true,
     },
     WeaponName     = nil,           -- nil = vu khi dang cam; tay khong thi tu lay vo (Melee)
-    AttackMode     = "auto",        -- "auto" | "game" | "touch" | "mouse" | "activate" | "signal" | "virtualuser"
+    AttackMode     = "auto",        -- "auto" | "fast" | "game" | "touch" | "mouse" | "activate" | "signal" | "virtualuser"
     AttackInterval = 0.12,          -- giay
     AttackTrial    = 2.5,           -- giay danh thu moi kieu; quai khong mat mau thi doi kieu
     AttackLost     = 8,             -- giay danh khong mat mau thi do lai tu dau
     Height         = 5,             -- dung cao hon quai (stud)
     HeightDrops    = { 0, 1.5, 3 },
     MinHeight      = 1.5,
+    FastAttack     = true,
+    FastInterval   = 0.1,           -- giay giua hai don
+    FastHeights    = { 20, 14, 9 }, -- thu cao truoc, khong trung thi ha dan
+    FastLength     = 0.4,           -- thoi luong don danh thay trong log
+    FastCombo      = 4,
+    FastRange      = 60,            -- chi gui don vao quai trong khoang nay
+    BringMobs      = true,
+    BringRadius    = 200,           -- gom quai cung loai trong khoang nay
+    RestBelow      = 0.35,          -- mau thap hon ti le nay thi bay len cao nghi
+    RestUntil      = 0.8,
+    RestHeight     = 90,
     Speed          = 250,           -- toc do bay (stud/giay)
     CruiseFrom     = 800,           -- xa hon nay (theo mat phang ngang) thi bay cao roi moi ha xuong
     CruiseHeight   = 300,           -- do cao khi bay duong dai, tinh tu mat bien (gia dinh mat bien o Y = 0)
@@ -64,7 +77,7 @@ if game.PlaceVersion ~= CONFIG.TestedPlaceVersion then
 end
 
 ----------------------------------------------------------------- STATE
-local gameData = { quests = nil, guide = nil, combat = nil, ready = false }
+local gameData = { quests = nil, guide = nil, combat = nil, sendHits = nil, ready = false }
 local state = {
     alive = true, farming = false, autoQuest = false, autoLevel = false,
     mobNames = {}, selected = 0, homes = {}, npcPos = {},
@@ -72,6 +85,7 @@ local state = {
     quest = nil, blacklist = {}, questFails = 0, questBusyUntil = 0, questTry = 0,
     accepted = nil, acceptedAt = 0, questEvent = nil, questBlind = false, lastAbandon = 0,
     submarine = { status = nil, askedAt = 0, busyUntil = 0, tries = 0 },
+    pack = {}, anchor = nil, combo = 0, lift = 0, resting = false, lastRadius = 0,
     patrol = { index = 1, since = 0 },
     attack = { step = 1, spent = 0, lastCall = 0, confirmed = false },
 }
@@ -167,9 +181,13 @@ local function loadGameData()
             end
         end
     end
+    local global, globalError = loadModule({ "ReplicatedStorage", "Global" })
+    if global and type(global.SendHitsToServer) == "function" then
+        gameData.sendHits = global.SendHitsToServer
+    end
     gameData.quests, gameData.guide, gameData.combat, gameData.ready = quests, guide, combat, true
     print("[BF] Quests:", quests and "OK" or questError, "| Guide:", guide and "OK" or guideError,
-        "| Combat:", combat and "OK" or combatError)
+        "| Combat:", combat and "OK" or combatError, "| Danh nhanh:", gameData.sendHits and "OK" or globalError)
 end
 
 ----------------------------------------------------------------- QUEST TABLE
@@ -470,19 +488,45 @@ local function scanMobs()
         or "Tim thay " .. #names .. " loai quai. Chon bang < >")
 end
 
+-- Quai dang danh do thi giu nguyen, khong thi lay con gan nhat; pack = moi quai cung loai quanh no
 local function findTarget(from)
     local folder = resolvePath(CONFIG.EnemyFolderPath)
-    local best, bestHum, bestRoot, bestDist = nil, nil, nil, math.huge
+    local alive, main, mainDist = {}, nil, math.huge
     for _, m in ipairs(folder and folder:GetChildren() or {}) do
         if state.targets[m.Name] then
             local hum, root = enemyParts(m)
             if hum and hum.Health > 0 then
                 local d = (root.Position - from).Magnitude
-                if d < bestDist then best, bestHum, bestRoot, bestDist = m, hum, root, d end
+                if m == state.attack.mob and d < CONFIG.BringRadius then d = -1 end
+                local entry = { model = m, hum = hum, root = root }
+                table.insert(alive, entry)
+                if d < mainDist then main, mainDist = entry, d end
             end
         end
     end
-    return best, bestHum, bestRoot
+    local pack = {}
+    if main then
+        local center = state.anchor
+        if not center or (main.root.Position - center).Magnitude > CONFIG.BringRadius then
+            center = main.root.Position
+        end
+        state.anchor = center
+        for _, e in ipairs(alive) do
+            if e ~= main and (e.root.Position - center).Magnitude <= CONFIG.BringRadius then table.insert(pack, e) end
+        end
+        table.insert(pack, 1, main)
+    else
+        state.anchor = nil
+    end
+    state.pack = pack
+    return main
+end
+
+-- Chi keo duoc quai ma may minh dang dieu khien vat ly; con lai server se bo qua
+local function owned(root)
+    if not isnetworkowner then return true end
+    local ok, mine = pcall(isnetworkowner, root)
+    return ok and mine == true
 end
 
 -- Quai chua tai: ve cho gap lan truoc, roi luon vong quanh do / quanh NPC
@@ -556,7 +600,32 @@ local function tapPoint()
     return size.X * 0.62, size.Y * 0.35
 end
 
+local HIT_PARTS = { "UpperTorso", "Head", "LowerTorso", "RightUpperLeg", "ModelHitbox" }
+local function hitPart(model)
+    for _, name in ipairs(HIT_PARTS) do
+        local part = model:FindFirstChild(name)
+        if part then return part end
+    end
+    return nil
+end
+
 local ATTACKS = {
+    fast = function()
+        local _, _, root = getCharacter()
+        local remote = resolvePath({ "ReplicatedStorage", "Modules", "Net", "RE/RegisterAttack" })
+        local main, others = nil, {}
+        for _, e in ipairs(root and state.pack or {}) do
+            local part = e.hum.Health > 0 and hitPart(e.model)
+            if part and (part.Position - root.Position).Magnitude <= CONFIG.FastRange then
+                if main then table.insert(others, { e.model, part }) else main = part end
+            end
+        end
+        if not main then return end
+        useGameIdentity()
+        state.combo = state.combo % CONFIG.FastCombo + 1
+        remote:FireServer(CONFIG.FastLength, state.combo)
+        gameData.sendHits(main, others)
+    end,
     game = function(tool)
         useGameIdentity()
         gameData.combat:Attack(tool)
@@ -583,18 +652,25 @@ local ATTACKS = {
     end,
 }
 
--- Thu tu do: ham danh cua game o moi do cao, roi moi toi cac kieu gia lap bam
+-- Thu tu do: danh nhanh tu tren cao, ham danh cua game o sat quai, roi moi toi cac kieu gia lap bam
 local function attackPlan()
-    local kinds = { "touch", "mouse", "activate", "signal", "virtualuser" }
     local plan = {}
     local only = ATTACKS[CONFIG.AttackMode] and CONFIG.AttackMode
-    if only then kinds = { only } end
-    if not only and gameData.combat then
-        for _, drop in ipairs(CONFIG.HeightDrops) do table.insert(plan, { kind = "game", drop = drop }) end
+    local function near(kind)
+        for _, drop in ipairs(CONFIG.HeightDrops) do
+            table.insert(plan, { kind = kind, height = CONFIG.Height - drop })
+        end
     end
-    for _, drop in ipairs(CONFIG.HeightDrops) do
-        for _, kind in ipairs(kinds) do table.insert(plan, { kind = kind, drop = drop }) end
+    if only and only ~= "fast" then
+        near(only)
+        return plan
     end
+    if gameData.sendHits and (only or CONFIG.FastAttack) then
+        for _, height in ipairs(CONFIG.FastHeights) do table.insert(plan, { kind = "fast", height = height }) end
+        if only then return plan end
+    end
+    if gameData.combat then near("game") end
+    for _, kind in ipairs({ "touch", "mouse", "activate", "signal", "virtualuser" }) do near(kind) end
     return plan
 end
 
@@ -604,7 +680,7 @@ local function attackStep()
 end
 
 local function attackHeight()
-    return math.max(CONFIG.MinHeight, CONFIG.Height - attackStep().drop)
+    return math.max(CONFIG.MinHeight, attackStep().height + state.lift)
 end
 
 -- Kieu danh dung la kieu lam quai mat mau
@@ -647,6 +723,7 @@ end
 ----------------------------------------------------------------- FARM LOOP
 local function stopFarm(message)
     state.farming, state.goal = false, nil
+    state.pack, state.anchor, state.resting = {}, nil, false
     restoreCollision()
     if message then setStatus(message) end
 end
@@ -670,22 +747,31 @@ local function farmStep()
         return
     end
 
-    local mob, mobHum, mobRoot = findTarget(root.Position)
-    if not mob then
+    local target = findTarget(root.Position)
+    if not target then
         state.goal, state.lookDown = searchGoal(root.Position), false
         setStatus("Tim " .. state.targetText .. "...")
         return
     end
-    state.homes[mob.Name] = mobRoot.Position
+    state.homes[target.model.Name] = target.root.Position
     state.patrol = { index = 1, since = os.clock() }
-    state.goal, state.lookDown = mobRoot.Position + Vector3.new(0, attackHeight(), 0), true
+    local center = CONFIG.BringMobs and owned(target.root) and state.anchor or target.root.Position
+
+    local health = hum.Health / math.max(hum.MaxHealth, 1)
+    state.resting = health < (state.resting and CONFIG.RestUntil or CONFIG.RestBelow)
+    if state.resting then
+        state.goal, state.lookDown = center + Vector3.new(0, CONFIG.RestHeight, 0), false
+        setStatus("Mau thap, dang nghi tren cao: " .. math.floor(health * 100) .. "%")
+        return
+    end
+
+    state.goal, state.lookDown = center + Vector3.new(0, attackHeight(), 0), true
     if (root.Position - state.goal).Magnitude < 4 then
-        trackAttack(mob, mobHum)
+        trackAttack(target.model, target.hum)
         attack(tool)
     end
-    local step = attackStep()
-    setStatus((state.notice or ("Farm: " .. mob.Name)) .. "\n"
-        .. (state.attack.confirmed and "TRUNG: " or "dang thu: ") .. step.kind .. " | cao " .. attackHeight())
+    setStatus((state.notice or ("Farm: " .. target.model.Name .. " x" .. #state.pack)) .. "\n"
+        .. (state.attack.confirmed and "TRUNG: " or "dang thu: ") .. attackStep().kind .. " | cao " .. attackHeight())
 end
 
 local function startFarm()
@@ -700,7 +786,7 @@ local function startFarm()
                 warn("[BF]", err)
                 stopFarm("Loi: " .. tostring(err))
             end
-            task.wait(CONFIG.AttackInterval)
+            task.wait(attackStep().kind == "fast" and CONFIG.FastInterval or CONFIG.AttackInterval)
         end
     end)
 end
@@ -774,6 +860,23 @@ connect(RunService.Heartbeat, function(dt)
     root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
 end)
 
+-- Gom quai: giu ca bay tai mot diem, ngay duoi chan minh
+connect(RunService.Heartbeat, function()
+    if not (state.farming and CONFIG.BringMobs and state.anchor and state.goal) or state.resting then return end
+    local _, _, root = getCharacter()
+    if not root or (root.Position - state.anchor).Magnitude > CONFIG.BringRadius then return end
+    if os.clock() - state.lastRadius > 1 then
+        state.lastRadius = os.clock()
+        if sethiddenproperty then pcall(sethiddenproperty, LocalPlayer, "SimulationRadius", math.huge) end
+    end
+    for _, e in ipairs(state.pack) do
+        if e.root.Parent and e.hum.Health > 0 and owned(e.root) then
+            e.root.CFrame = CFrame.new(state.anchor)
+            e.root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+        end
+    end
+end)
+
 connect(RunService.Stepped, function()
     if not (state.farming and state.goal) then
         -- khong co diem bay toi thi tra va cham, tranh roi xuyen san
@@ -815,7 +918,7 @@ if not pcall(function() gui.Parent = gethui and gethui() or game:GetService("Cor
 end
 
 local frame = Instance.new("Frame", gui)
-frame.Size, frame.Position = UDim2.fromOffset(240, 274), UDim2.fromOffset(56, 60)
+frame.Size, frame.Position = UDim2.fromOffset(240, 306), UDim2.fromOffset(56, 60)
 frame.BackgroundColor3, frame.Active = Color3.fromRGB(25, 25, 30), true
 
 local function make(class, text, x, y, w, h)
@@ -826,7 +929,7 @@ local function make(class, text, x, y, w, h)
     return o
 end
 
-local title     = make("TextLabel", "BF Farm v7 (keo)", 4, 4, 232, 22)
+local title     = make("TextLabel", "BF Farm v8 (keo)", 4, 4, 232, 22)
 local status    = make("TextLabel", "Dang doc du lieu game...", 4, 30, 232, 46)
 local bLevel    = make("TextButton", "AUTO LV: TAT", 4, 80, 148, 28)
 local bClose    = make("TextButton", "Dong", 156, 80, 80, 28)
@@ -842,6 +945,9 @@ local bUp       = make("TextButton", "Cao +", 63, 240, 55, 28)
 local bSlow     = make("TextButton", "Toc -", 122, 240, 55, 28)
 local bFast     = make("TextButton", "Toc +", 181, 240, 55, 28)
 
+local bBring    = make("TextButton", "Gom quai", 4, 272, 114, 28)
+local bFastAtk  = make("TextButton", "Danh nhanh", 122, 272, 114, 28)
+
 setStatus = function(text) if status.Parent then status.Text = text end end
 
 local ON, OFF = Color3.fromRGB(40, 140, 85), Color3.fromRGB(50, 50, 60)
@@ -851,6 +957,8 @@ local function refresh()
     local manual = state.farming and not state.autoLevel
     bLevel.Text, bLevel.BackgroundColor3 = state.autoLevel and "AUTO LV: BAT" or "AUTO LV: TAT", state.autoLevel and ON or OFF
     bFarm.Text, bFarm.BackgroundColor3 = manual and "FARM: BAT" or "FARM: TAT", manual and ON or OFF
+    bBring.Text, bBring.BackgroundColor3 = CONFIG.BringMobs and "Gom quai: BAT" or "Gom quai: TAT", CONFIG.BringMobs and ON or OFF
+    bFastAtk.Text, bFastAtk.BackgroundColor3 = CONFIG.FastAttack and "Danh nhanh: BAT" or "Danh nhanh: TAT", CONFIG.FastAttack and ON or OFF
     bAuto.Text, bAuto.BackgroundColor3 = state.autoQuest and "Auto Q: BAT" or "Auto Q: TAT", state.autoQuest and ON or OFF
 end
 
@@ -873,8 +981,8 @@ local function cycle(step)
 end
 
 local function changeHeight(step)
-    CONFIG.Height = math.clamp(CONFIG.Height + step, CONFIG.MinHeight, 40)
-    resetAttack()
+    state.lift = math.clamp(state.lift + step, -15, 30)
+    setStatus("Chinh cao: " .. (state.lift > 0 and "+" or "") .. state.lift)
 end
 
 onTap(bLevel, toggleLevel)
@@ -890,6 +998,11 @@ local function changeSpeed(step)
 end
 onTap(bSlow, function() changeSpeed(-25) end)
 onTap(bFast, function() changeSpeed(25) end)
+onTap(bBring, function() CONFIG.BringMobs = not CONFIG.BringMobs end)
+onTap(bFastAtk, function()
+    CONFIG.FastAttack = not CONFIG.FastAttack
+    resetAttack()
+end)
 onTap(bAuto, function()
     if not state.autoQuest and not questReady() then return end
     state.autoQuest = not state.autoQuest
@@ -940,6 +1053,6 @@ task.spawn(function()
     gameData.ready = true
     if not state.alive then return end
     if not ok then warn("[BF] Doc du lieu loi:", err) end
-    setStatus(string.format("Quest: %s | NPC: %s | Danh: %s\nBam AUTO LV, hoac Quet roi FARM",
-        gameData.quests and "OK" or "LOI", gameData.guide and "OK" or "LOI", gameData.combat and "OK" or "LOI"))
+    setStatus(string.format("Quest: %s | NPC: %s | Danh: %s\nDanh nhanh: %s. Bam AUTO LV de chay",
+        gameData.quests and "OK" or "LOI", gameData.guide and "OK" or "LOI", gameData.combat and "OK" or "LOI", gameData.sendHits and "OK" or "LOI"))
 end)
