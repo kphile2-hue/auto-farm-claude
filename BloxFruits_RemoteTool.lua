@@ -4,6 +4,7 @@
   SPY : ghi lai remote game goi len server kem tham so, KHONG chan / KHONG sua.
   MODULE: liet ke ModuleScript, cham de doc bang du lieu ben trong.
   TIM QUEST: tu tim module co du lieu quest/level va luu ra file.
+  TIM LENH : doc hang so trong cac ham game dang nap, liet ke chuoi lenh gui len server.
   Ket qua co san RemotePath + Args dung dang CONFIG.Quest cua BF Farm.
   Khong hardcode ten remote nao: tat ca doc truc tiep tu game dang chay.
 ]]
@@ -22,6 +23,8 @@ local CONFIG = {
     FileName       = "BF_Remotes.txt",
     ModuleListFile = "BF_Modules.txt",
     QuestFile      = "BF_Quests.txt",
+    CommandFile    = "BF_Commands.txt",
+    CommandYield   = 1500,        -- so ham doc giua hai lan nghi, giam neu bi khung
     ModuleTimeout  = 5,           -- giay cho moi module khi doc
     ModuleMaxDepth = 8,
     ModuleMaxItems = 5000,
@@ -565,6 +568,98 @@ local function export(name, text)
     return copyText(text) and "Khong luu duoc file, da copy" or "Khong luu / copy duoc"
 end
 
+----------------------------------------------------------------- COMMANDS
+-- Ham nao co hang so "InvokeServer"/"FireServer" thi cac chuoi con lai trong ham do
+-- thuong la ten remote va ten lenh. Chi doc, khong goi ham nao.
+local function findCommands(progress)
+    local readConstants = (debug and debug.getconstants) or getconstants
+    local readProtos = (debug and debug.getprotos) or getprotos
+    if not (getgc and readConstants) then error("Executor khong co getgc/getconstants", 0) end
+
+    local sources, sourceOrder, seenFn, seenKey = {}, {}, {}, {}
+    local stat = { functions = 0, unreadable = 0, hits = 0 }
+
+    local function describe(f)
+        local ok, src, line, name = pcall(debug.info, f, "sln")
+        if not ok then return "?", 0, "" end
+        return tostring(src), tonumber(line) or 0, tostring(name or "")
+    end
+
+    local function visit(f, depth, parentSource)
+        if seenFn[f] or depth > 8 then return end
+        seenFn[f] = true
+        stat.functions += 1
+        local ok, constants = pcall(readConstants, f)
+        if not ok or type(constants) ~= "table" then
+            stat.unreadable += 1
+            return
+        end
+        local src, line, name = describe(f)
+        if src == "?" or src == "" then src = parentSource or "?" end
+        local methods, strings, had = {}, {}, {}
+        for _, c in next, constants do
+            if type(c) == "string" and not had[c] then
+                had[c] = true
+                if CALL_METHOD[c] then
+                    methods[#methods + 1] = c
+                elseif #c > 0 and #c <= 80 then
+                    strings[#strings + 1] = c
+                end
+            end
+        end
+        if #methods > 0 then
+            table.sort(methods)
+            table.sort(strings)
+            local text = table.concat(methods, "+") .. ": "
+            for i, c in ipairs(strings) do text ..= (i > 1 and ", " or "") .. quote(c) end
+            local key = src .. "|" .. line .. "|" .. text
+            if not seenKey[key] then
+                seenKey[key] = true
+                stat.hits += 1
+                if not sources[src] then
+                    sources[src] = {}
+                    sourceOrder[#sourceOrder + 1] = src
+                end
+                table.insert(sources[src], { line = line, text = string.format("  dong %d %s  %s", line, name, text) })
+            end
+        end
+        if readProtos then
+            local good, protos = pcall(readProtos, f)
+            if good and type(protos) == "table" then
+                for _, p in next, protos do
+                    if type(p) == "function" then visit(p, depth + 1, src) end
+                end
+            end
+        end
+    end
+
+    local all = getgc()
+    for i, f in ipairs(all) do
+        if type(f) == "function" and not (iscclosure and iscclosure(f))
+            and not (isexecutorclosure and isexecutorclosure(f)) then
+            visit(f, 0)
+        end
+        if i % CONFIG.CommandYield == 0 then
+            progress(i, #all)
+            task.wait()
+            if not running then return nil end
+        end
+    end
+
+    table.sort(sourceOrder)
+    local out = { gameHeader(), string.format("-- Da doc %d ham (%d khong doc duoc), %d ham co goi server",
+        stat.functions, stat.unreadable, stat.hits) }
+    for _, src in ipairs(sourceOrder) do
+        out[#out + 1] = "\n[" .. src .. "]"
+        table.sort(sources[src], function(a, b)
+            if a.line ~= b.line then return a.line < b.line end
+            return a.text < b.text
+        end)
+        for _, item in ipairs(sources[src]) do out[#out + 1] = item.text end
+    end
+    return table.concat(out, "\n"), stat.hits, stat.functions
+end
+
 ----------------------------------------------------------------- UI
 local view = "remote"
 local COLOR = {
@@ -594,7 +689,7 @@ make("UICorner", { CornerRadius = UDim.new(0, 8) }, frame)
 
 local bar = make("TextLabel", {
     Size = UDim2.new(1, 0, 0, 32), BackgroundColor3 = COLOR.bar, BorderSizePixel = 0, Active = true,
-    Text = "  BF Remote Tool v2", TextXAlignment = Enum.TextXAlignment.Left,
+    Text = "  BF Remote Tool v3", TextXAlignment = Enum.TextXAlignment.Left,
     TextColor3 = COLOR.text, Font = Enum.Font.GothamBold, TextSize = 14,
 }, frame)
 
@@ -616,7 +711,7 @@ local status = make("TextLabel", {
 local function setStatus(text) status.Text = text end
 
 local search = make("TextBox", {
-    Size = UDim2.fromOffset(230, 28), Position = UDim2.fromOffset(8, 71), BackgroundColor3 = COLOR.row,
+    Size = UDim2.fromOffset(140, 28), Position = UDim2.fromOffset(8, 71), BackgroundColor3 = COLOR.row,
     BorderSizePixel = 0, Text = "", PlaceholderText = "Loc theo ten...", ClearTextOnFocus = false,
     TextColor3 = COLOR.text, PlaceholderColor3 = COLOR.dim, Font = Enum.Font.Gotham, TextSize = 12,
 }, frame)
@@ -746,7 +841,22 @@ tabButton = button("MODULE", 280, 38, 62, COLOR.bar, frame, function()
     setStatus(view == "module" and "Dang xem MODULE. Bam QUET hoac TIM QUEST" or "Dang xem REMOTE")
 end)
 
-button("TIM QUEST", 242, 71, 100, COLOR.on, frame, function()
+button("TIM LENH", 152, 71, 92, COLOR.on, frame, function()
+    if scanning then return end
+    scanning = true
+    setStatus("Dang doc code game...")
+    task.spawn(function()
+        local ok, text, hits, total = pcall(findCommands, function(i, count)
+            setStatus(string.format("Dang doc %d%%", i / count * 100))
+        end)
+        scanning = false
+        if not running then return end
+        if not ok then return setStatus("Loi tim lenh: " .. tostring(text)) end
+        setStatus(string.format("%d/%d ham goi server. %s", hits, total, export(CONFIG.CommandFile, text)))
+    end)
+end)
+
+button("TIM QUEST", 248, 71, 94, COLOR.on, frame, function()
     if scanning then return end
     scanning = true
     setStatus("Dang tim bang quest...")
