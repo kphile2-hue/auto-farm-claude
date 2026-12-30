@@ -1,6 +1,6 @@
 --[[
   Blox Fruits Auto Farm - Delta X
-  Target: Blox Fruits Sea 3, PlaceVersion 479. v4 CHUA test trong game.
+  Target: Blox Fruits Sea 3, PlaceVersion 479. v5 CHUA test trong game.
   Quai lay tu Workspace.Enemies; quest goi CommF_:InvokeServer("StartQuest", ten, so).
   Chay lai script se tu don ban cu.
 ]]
@@ -29,8 +29,12 @@ local CONFIG = {
         SettleTime = 4,         -- giay cho khung quest hien on dinh sau khi nhan
         ReportFile = "BF_QuestGui.txt",
     },
-    WeaponName     = nil,           -- nil = vu khi dang cam luc bam FARM
-    AttackMode     = "both",        -- "activate" | "virtualuser" | "both"
+    WeaponName     = nil,           -- nil = vu khi dang cam tren tay, doi luc nao cung duoc
+    AttackMode     = "auto",        -- "auto" | "touch" | "mouse" | "activate" | "signal" | "virtualuser"
+    AttackTrial    = 2.5,           -- giay danh thu moi kieu; quai khong mat mau thi doi kieu
+    AttackLost     = 8,             -- giay danh khong mat mau thi do lai tu dau
+    HeightDrops    = { 0, 3, 6 },   -- ha bot do cao khi moi kieu danh deu khong trung
+    MinHeight      = 2,
     AttackInterval = 0.15,          -- giay
     Height         = 10,            -- dung cao hon quai (stud)
     Speed          = 250,           -- toc do bay (stud/giay)
@@ -63,6 +67,7 @@ local state = {
     goal = nil, lookDown = false, lastPos = nil, weapon = nil,
     quests = {}, questIndex = 0, questFails = 0, questBusyUntil = 0, questTry = 0,
     questGuiPath = nil, questLabel = nil, lastLabelScan = 0, recordId = 0, notice = nil,
+    attack = { kind = 1, drop = 1, spent = 0, lastCall = 0, confirmed = false },
 }
 local connections, savedCollide = {}, {}
 local gui, setStatus
@@ -179,9 +184,20 @@ local function findTarget(name, from)
 end
 
 ----------------------------------------------------------------- COMBAT
+local function resetAttack()
+    state.attack = { kind = 1, drop = 1, spent = 0, lastCall = 0, confirmed = false }
+end
+
 local function equipWeapon(char, hum)
-    local held = char:FindFirstChild(state.weapon)
-    if held then return held end
+    local held = char:FindFirstChildOfClass("Tool")
+    if held and (not CONFIG.WeaponName or held.Name == CONFIG.WeaponName) then
+        -- Nguoi choi doi vu khi thi theo vu khi moi, khong giat lai cai cu
+        if held.Name ~= state.weapon then
+            state.weapon = held.Name
+            resetAttack()
+        end
+        return held
+    end
     local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
     local tool = backpack and backpack:FindFirstChild(state.weapon)
     if tool and tool:IsA("Tool") then
@@ -191,17 +207,98 @@ local function equipWeapon(char, hum)
     return nil
 end
 
+-- Diem cham trong tren man hinh, tranh cac nut bam cua game
+local function tapPoint()
+    local size = workspace.CurrentCamera.ViewportSize
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    local x, y = size.X * 0.62, size.Y * 0.35
+    for _, spot in ipairs({ { 0.62, 0.35 }, { 0.68, 0.5 }, { 0.6, 0.25 }, { 0.7, 0.2 }, { 0.5, 0.5 } }) do
+        local px, py = size.X * spot[1], size.Y * spot[2]
+        local ok, objects = pcall(function() return pg:GetGuiObjectsAtPosition(px, py) end)
+        local blocked = false
+        for _, o in ipairs(ok and objects or {}) do
+            if o:IsA("GuiButton") then blocked = true end
+        end
+        if not blocked then return px, py end
+    end
+    return x, y
+end
+
+local ATTACKS = {
+    { name = "touch", run = function()
+        local vim, x, y = game:GetService("VirtualInputManager"), tapPoint()
+        vim:SendTouchEvent(9, 0, x, y)
+        task.wait(0.04)
+        vim:SendTouchEvent(9, 2, x, y)
+    end },
+    { name = "mouse", run = function()
+        local vim, x, y = game:GetService("VirtualInputManager"), tapPoint()
+        vim:SendMouseButtonEvent(x, y, 0, true, game, 0)
+        task.wait(0.04)
+        vim:SendMouseButtonEvent(x, y, 0, false, game, 0)
+    end },
+    { name = "activate", run = function(tool) tool:Activate() end },
+    { name = "signal", run = function(tool)
+        for _, c in ipairs(getconnections(tool.Activated)) do c:Fire() end
+    end },
+    { name = "virtualuser", run = function()
+        local cam = workspace.CurrentCamera
+        VirtualUser:CaptureController()
+        VirtualUser:ClickButton1(Vector2.new(tapPoint()), cam.CFrame)
+    end },
+}
+
+local function fixedKind()
+    for i, kind in ipairs(ATTACKS) do
+        if kind.name == CONFIG.AttackMode then return i end
+    end
+    return nil
+end
+
+local function attackHeight()
+    return math.max(CONFIG.MinHeight, CONFIG.Height - CONFIG.HeightDrops[state.attack.drop])
+end
+
+-- Kieu danh dung la kieu lam quai mat mau; chua dung thi doi kieu, het kieu thi ha thap xuong
+local function trackAttack(mob, hum)
+    local a, now = state.attack, os.clock()
+    a.spent = a.spent + math.min(now - a.lastCall, 0.5)
+    a.lastCall = now
+    if a.mob ~= mob then
+        local killed = a.hum and a.hum.Health <= 0
+        if killed then a.confirmed, a.spent = true, 0 end
+        a.mob, a.hum, a.health = mob, hum, hum.Health
+    elseif hum.Health < a.health then
+        a.confirmed, a.spent = true, 0
+    end
+    a.health = hum.Health
+    if a.confirmed then
+        if a.spent > CONFIG.AttackLost then a.confirmed, a.spent = false, 0 end
+        return
+    end
+    if a.spent <= CONFIG.AttackTrial then return end
+    a.spent = 0
+    if fixedKind() or a.kind == #ATTACKS then
+        a.kind, a.drop = 1, a.drop % #CONFIG.HeightDrops + 1
+    else
+        a.kind = a.kind + 1
+    end
+end
+
 local function attack(tool)
-    if CONFIG.AttackMode ~= "virtualuser" then
-        pcall(function() tool:Activate() end)
-    end
-    if CONFIG.AttackMode ~= "activate" then
-        pcall(function()
-            local cam = workspace.CurrentCamera
-            VirtualUser:CaptureController()
-            VirtualUser:ClickButton1(cam.ViewportSize / 2, cam.CFrame)
-        end)
-    end
+    local kind = ATTACKS[fixedKind() or state.attack.kind]
+    task.spawn(function()
+        local ok, err = pcall(kind.run, tool)
+        if not ok and state.attackError ~= kind.name then
+            state.attackError = kind.name
+            print("[BF] Kieu danh", kind.name, "loi:", err)
+        end
+    end)
+end
+
+local function attackText()
+    local name = ATTACKS[fixedKind() or state.attack.kind].name
+    return (state.attack.confirmed and "TRUNG: " or "dang thu: ") .. name .. " | cao " .. attackHeight()
 end
 
 local function restoreCollision()
@@ -475,10 +572,13 @@ local function farmStep()
         state.lastTarget = mob
         print("[BF] Muc tieu:", mob:GetFullName())
     end
-    state.goal = mobRoot.Position + Vector3.new(0, CONFIG.Height, 0)
+    state.goal = mobRoot.Position + Vector3.new(0, attackHeight(), 0)
     state.lookDown = true
-    if (root.Position - state.goal).Magnitude < 6 then attack(tool) end
-    setStatus(state.notice or ("Farm: " .. name .. " | cao " .. CONFIG.Height))
+    if (root.Position - state.goal).Magnitude < 6 then
+        trackAttack(mob, mob:FindFirstChildOfClass("Humanoid"))
+        attack(tool)
+    end
+    setStatus((state.notice or ("Farm: " .. name)) .. "\n" .. attackText())
 end
 
 local function toggleFarm()
@@ -500,6 +600,7 @@ local function toggleFarm()
     end
     state.farming, state.farmName, state.weapon = true, name, weapon
     state.questFails, state.questLabel, state.notice = 0, nil, nil
+    resetAttack()
     state.session = (state.session or 0) + 1
     local session = state.session
     task.spawn(function()
@@ -559,7 +660,7 @@ if not pcall(function() gui.Parent = gethui and gethui() or game:GetService("Cor
 end
 
 local frame = Instance.new("Frame", gui)
-frame.Size, frame.Position = UDim2.fromOffset(240, 274), UDim2.fromOffset(10, 60)
+frame.Size, frame.Position = UDim2.fromOffset(240, 274), UDim2.fromOffset(56, 60)
 frame.BackgroundColor3, frame.Active = Color3.fromRGB(25, 25, 30), true
 
 local function make(class, text, x, y, w, h)
@@ -570,7 +671,7 @@ local function make(class, text, x, y, w, h)
     return o
 end
 
-local title   = make("TextLabel", "BF Farm v4 - auto quest (keo)", 4, 4, 232, 22)
+local title   = make("TextLabel", "BF Farm v5 - auto quest (keo)", 4, 4, 232, 22)
 local status  = make("TextLabel", "Dung gan bai quai roi bam Quet", 4, 30, 232, 46)
 local bScan   = make("TextButton", "Quet", 4, 80, 148, 28)
 local bClose  = make("TextButton", "Dong", 156, 80, 80, 28)
@@ -614,8 +715,8 @@ onTap(bScan, scanMobs)
 onTap(bPrev, function() cycle(-1) end)
 onTap(bNext, function() cycle(1) end)
 onTap(bFarm, toggleFarm)
-onTap(bDown, function() CONFIG.Height = math.max(0, CONFIG.Height - 2) end)
-onTap(bUp, function() CONFIG.Height = math.min(40, CONFIG.Height + 2) end)
+onTap(bDown, function() CONFIG.Height = math.max(CONFIG.MinHeight, CONFIG.Height - 2) resetAttack() end)
+onTap(bUp, function() CONFIG.Height = math.min(40, CONFIG.Height + 2) resetAttack() end)
 onTap(bRecord, toggleRecord)
 onTap(bQuest, function()
     state.questIndex = state.questIndex % #state.quests + 1
