@@ -1,0 +1,546 @@
+--[[
+  Blox Fruits Auto Farm - Delta X
+  Target: Blox Fruits Update 31 (24/12/2026). CHUA test trong game.
+  Khong hardcode ten quai / quest / remote: script tu quet va "hoc" trong game.
+  Chay lai script se tu don ban cu.
+]]
+
+----------------------------------------------------------------- CONFIG
+-- Target: Update 31. nil = chua dat (unset).
+local CONFIG = {
+    ExpectedGameId  = nil,  -- so GameId in ra console; dat de khoa dung game
+    EnemyFolderPath = nil,  -- vd {"Workspace","TenFolder"}; nil = tu do
+    Quest = {               -- nil = hoc bang nut "Ghi quest"
+        RemotePath  = nil,  -- vd {"ReplicatedStorage","Folder","RemoteName"}
+        Args        = nil,  -- bang tham so InvokeServer
+        NpcPosition = nil,  -- Vector3.new(x,y,z)
+        GuiPath     = nil,  -- duong dan khung quest tinh tu PlayerGui
+    },
+    WeaponName     = nil,           -- nil = vu khi dang cam luc bam FARM
+    AttackMode     = "both",        -- "activate" | "virtualuser" | "both"
+    AttackInterval = 0.15,          -- giay
+    Height         = 10,            -- dung cao hon quai (stud)
+    Speed          = 250,           -- toc do bay (stud/giay)
+    QuestMaxFails  = 5,
+}
+
+----------------------------------------------------------------- SERVICES
+local Players     = game:GetService("Players")
+local RunService  = game:GetService("RunService")
+local UserInput   = game:GetService("UserInputService")
+local VirtualUser = game:GetService("VirtualUser")
+local LocalPlayer = Players.LocalPlayer
+
+local env = (getgenv and getgenv()) or _G
+if env.BF_Farm then pcall(env.BF_Farm.destroy) end
+
+print("[BF] PlaceId =", game.PlaceId, "GameId =", game.GameId)
+if CONFIG.ExpectedGameId and game.GameId ~= CONFIG.ExpectedGameId then
+    warn("[BF] Sai game, dung script.")
+    return
+end
+
+----------------------------------------------------------------- STATE
+local state = {
+    alive = true, farming = false, autoQuest = false, recording = false,
+    mobNames = {}, selected = 0, containers = {}, homes = {},
+    goal = nil, lookDown = false, lastPos = nil, weapon = nil,
+    quest = nil, questFails = 0, lastQuestTry = 0, recordId = 0,
+}
+local connections, savedCollide = {}, {}
+local gui, setStatus
+
+local function connect(signal, fn)
+    local c = signal:Connect(fn)
+    table.insert(connections, c)
+    return c
+end
+
+----------------------------------------------------------------- HELPERS
+local function getCharacter()
+    local char = LocalPlayer.Character
+    if not char then return nil end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    local root = char:FindFirstChild("HumanoidRootPart")
+    if not hum or not root or hum.Health <= 0 then return nil end
+    return char, hum, root
+end
+
+local function resolvePath(path)
+    if type(path) ~= "table" or #path == 0 then return nil end
+    local ok, node = pcall(function() return game:GetService(path[1]) end)
+    if not ok then return nil end
+    for i = 2, #path do
+        node = node and node:FindFirstChild(path[i])
+    end
+    return node
+end
+
+local function mobParts(model)
+    if not model:IsA("Model") or Players:GetPlayerFromCharacter(model) then return nil end
+    local hum = model:FindFirstChildOfClass("Humanoid")
+    local root = model:FindFirstChild("HumanoidRootPart")
+    if hum and root and root:IsA("BasePart") then return hum, root end
+    return nil
+end
+
+----------------------------------------------------------------- MOBS
+local function scanMobs()
+    local containers = {}
+    local override = resolvePath(CONFIG.EnemyFolderPath)
+    if CONFIG.EnemyFolderPath and not override then
+        setStatus("EnemyFolderPath sai, kiem tra CONFIG")
+        return
+    end
+    if override then
+        containers[override] = true
+    else
+        for _, d in ipairs(workspace:GetDescendants()) do
+            if d:IsA("Humanoid") and d.Parent and d.Parent.Parent and mobParts(d.Parent) then
+                containers[d.Parent.Parent] = true
+            end
+        end
+    end
+
+    local _, _, myRoot = getCharacter()
+    local nearest, sums = {}, {}
+    for folder in pairs(containers) do
+        for _, m in ipairs(folder:GetChildren()) do
+            local hum, root = mobParts(m)
+            if hum and hum.Health > 0 then
+                local dist = myRoot and (root.Position - myRoot.Position).Magnitude or 0
+                if not nearest[m.Name] or dist < nearest[m.Name] then nearest[m.Name] = dist end
+                local s = sums[m.Name] or { total = Vector3.new(0, 0, 0), n = 0 }
+                s.total, s.n = s.total + root.Position, s.n + 1
+                sums[m.Name] = s
+            end
+        end
+    end
+
+    local previous = state.mobNames[state.selected]
+    local names = {}
+    for name in pairs(nearest) do table.insert(names, name) end
+    table.sort(names, function(a, b) return nearest[a] < nearest[b] end)
+    for name, s in pairs(sums) do state.homes[name] = s.total / s.n end
+
+    state.containers, state.mobNames = containers, names
+    state.selected = (#names > 0) and 1 or 0
+    for i, name in ipairs(names) do
+        if name == previous then state.selected = i end
+    end
+    setStatus("Tim thay " .. #names .. " loai (gom ca NPC). Chon bang < >")
+end
+
+local function findTarget(name, from)
+    local best, bestRoot, bestDist = nil, nil, math.huge
+    for folder in pairs(state.containers) do
+        if folder.Parent then
+            for _, m in ipairs(folder:GetChildren()) do
+                if m.Name == name then
+                    local hum, root = mobParts(m)
+                    if hum and hum.Health > 0 then
+                        local d = (root.Position - from).Magnitude
+                        if d < bestDist then best, bestRoot, bestDist = m, root, d end
+                    end
+                end
+            end
+        end
+    end
+    return best, bestRoot
+end
+
+----------------------------------------------------------------- COMBAT
+local function equipWeapon(char, hum)
+    local held = char:FindFirstChild(state.weapon)
+    if held then return held end
+    local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
+    local tool = backpack and backpack:FindFirstChild(state.weapon)
+    if tool and tool:IsA("Tool") then
+        hum:EquipTool(tool)
+        return tool
+    end
+    return nil
+end
+
+local function attack(tool)
+    if CONFIG.AttackMode ~= "virtualuser" then
+        pcall(function() tool:Activate() end)
+    end
+    if CONFIG.AttackMode ~= "activate" then
+        pcall(function()
+            local cam = workspace.CurrentCamera
+            VirtualUser:CaptureController()
+            VirtualUser:ClickButton1(cam.ViewportSize / 2, cam.CFrame)
+        end)
+    end
+end
+
+local function restoreCollision()
+    for part, value in pairs(savedCollide) do
+        if part.Parent then part.CanCollide = value end
+    end
+    savedCollide = {}
+end
+
+----------------------------------------------------------------- QUEST
+local function isShown(obj)
+    local node = obj
+    while node and node ~= game do
+        if node:IsA("GuiObject") and not node.Visible then return false end
+        if node:IsA("LayerCollector") and not node.Enabled then return false end
+        node = node.Parent
+    end
+    return obj ~= nil
+end
+
+local function guiFromPath(path)
+    local node = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    for _, name in ipairs(path) do
+        node = node and node:FindFirstChild(name)
+    end
+    return node
+end
+
+local function visibleGuiSet()
+    local set = {}
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if pg then
+        for _, d in ipairs(pg:GetDescendants()) do
+            if d:IsA("GuiObject") and isShown(d) then set[d] = true end
+        end
+    end
+    return set
+end
+
+-- Khung moi hien sau khi nhan quest, ten co chu "quest", nong nhat
+local function findQuestGuiPath(before)
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    local bestPath
+    for obj in pairs(visibleGuiSet()) do
+        if not before[obj] then
+            local path, node, matched = {}, obj, false
+            while node and node ~= pg do
+                table.insert(path, 1, node.Name)
+                if string.find(string.lower(node.Name), "quest", 1, true) then matched = true end
+                node = node.Parent
+            end
+            if matched and (not bestPath or #path < #bestPath) then bestPath = path end
+        end
+    end
+    return bestPath
+end
+
+-- Hook chi cai 1 lan / phien; listener KHONG duoc goi method kieu obj:Method()
+local function installHook()
+    if env.BF_Hook then return true end
+    if not (hookmetamethod and getnamecallmethod) then return false end
+    local box, old = {}, nil
+    local function hook(self, ...)
+        local listener = box.listener
+        if listener and getnamecallmethod() == "InvokeServer" then
+            listener(self, table.pack(...))
+        end
+        return old(self, ...)
+    end
+    local ok = pcall(function()
+        old = hookmetamethod(game, "__namecall", newcclosure and newcclosure(hook) or hook)
+    end)
+    if ok then env.BF_Hook = box end
+    return ok
+end
+
+local function toggleRecord()
+    if state.recording then
+        state.recording = false
+        env.BF_Hook.listener = nil
+        local q = state.captured
+        if not q then
+            setStatus("Chua bat duoc lenh nhan quest, thu lai")
+            return
+        end
+        q.guiPath = findQuestGuiPath(state.guiBefore)
+        state.quest, state.questFails = q, 0
+        print("[BF] Remote:", q.remote:GetFullName())
+        for i = 1, q.args.n do print("[BF] arg", i, typeof(q.args[i]), tostring(q.args[i])) end
+        print("[BF] NPC:", tostring(q.npc))
+        print("[BF] GuiPath:", q.guiPath and table.concat(q.guiPath, " / ") or "KHONG THAY")
+        setStatus(q.guiPath and "Da hoc quest. Bat Auto quest duoc roi"
+            or "Bat duoc remote, chua thay khung quest (xem F9)")
+        return
+    end
+    if not installHook() then
+        setStatus("Executor khong ho tro hookmetamethod")
+        return
+    end
+    state.recording, state.captured = true, nil
+    state.recordId = state.recordId + 1
+    local id = state.recordId
+    state.guiBefore = visibleGuiSet()
+    env.BF_Hook.listener = function(remote, args)
+        if typeof(remote) ~= "Instance" or remote.ClassName ~= "RemoteFunction" then return end
+        for i = 1, args.n do
+            local a = args[i]
+            if type(a) == "string" and string.find(string.lower(a), "quest", 1, true) then
+                if not state.captured or args.n >= state.captured.args.n then
+                    state.captured = { remote = remote, args = args, npc = state.lastPos }
+                end
+                return
+            end
+        end
+    end
+    setStatus("DANG GHI: nhan quest bang tay, dong hoi thoai, roi bam Ghi lai")
+    task.delay(60, function()
+        if state.alive and state.recording and state.recordId == id then toggleRecord() end
+    end)
+end
+
+local function loadQuestOverride()
+    local c = CONFIG.Quest
+    local remote = resolvePath(c.RemotePath)
+    if remote and remote:IsA("RemoteFunction") and type(c.Args) == "table"
+        and typeof(c.NpcPosition) == "Vector3" and type(c.GuiPath) == "table" then
+        state.quest = {
+            remote = remote, npc = c.NpcPosition, guiPath = c.GuiPath,
+            args = table.pack(table.unpack(c.Args)),
+        }
+    end
+end
+
+-- true = dang ban di nhan quest
+local function handleQuest(rootPos)
+    local q = state.quest
+    if not state.autoQuest or not q then return false end
+    if isShown(guiFromPath(q.guiPath)) then
+        state.questFails = 0
+        return false
+    end
+    state.goal, state.lookDown = q.npc, false
+    if (rootPos - q.npc).Magnitude > 5 or os.clock() - state.lastQuestTry < 3 then return true end
+    state.lastQuestTry = os.clock()
+    state.questFails = state.questFails + 1
+    if state.questFails > CONFIG.QuestMaxFails or not q.remote.Parent then
+        state.autoQuest = false
+        setStatus("Nhan quest that bai, da tat Auto quest")
+        return false
+    end
+    task.spawn(function()
+        local ok, err = pcall(function()
+            q.remote:InvokeServer(table.unpack(q.args, 1, q.args.n))
+        end)
+        if not ok then warn("[BF] quest:", err) end
+    end)
+    return true
+end
+
+----------------------------------------------------------------- FARM LOOP
+local function stopFarm(message)
+    state.farming, state.goal = false, nil
+    restoreCollision()
+    if message then setStatus(message) end
+end
+
+local function farmStep()
+    local char, hum, root = getCharacter()
+    if not char then
+        state.goal = nil
+        return
+    end
+    local tool = equipWeapon(char, hum)
+    if not tool then
+        state.goal = nil
+        setStatus("Khong thay vu khi: " .. state.weapon)
+        return
+    end
+    if handleQuest(root.Position) then return end
+
+    local name = state.farmName
+    local mob, mobRoot = findTarget(name, root.Position)
+    if not mob then
+        local home = state.homes[name]
+        state.goal = home and (home + Vector3.new(0, CONFIG.Height, 0)) or nil
+        state.lookDown = false
+        setStatus("Cho " .. name .. " hoi sinh...")
+        return
+    end
+    state.goal = mobRoot.Position + Vector3.new(0, CONFIG.Height, 0)
+    state.lookDown = true
+    if (root.Position - state.goal).Magnitude < 6 then attack(tool) end
+    setStatus("Farm: " .. name .. " | cao " .. CONFIG.Height)
+end
+
+local function toggleFarm()
+    if state.farming then
+        stopFarm("Da dung")
+        return
+    end
+    local name = state.mobNames[state.selected]
+    if not name then
+        setStatus("Bam Quet va chon quai truoc")
+        return
+    end
+    local char = getCharacter()
+    local held = char and char:FindFirstChildOfClass("Tool")
+    local weapon = CONFIG.WeaponName or (held and held.Name)
+    if not weapon then
+        setStatus("Cam vu khi tren tay roi bam FARM")
+        return
+    end
+    state.farming, state.farmName, state.weapon = true, name, weapon
+    state.questFails = 0
+    state.session = (state.session or 0) + 1
+    local session = state.session
+    task.spawn(function()
+        while state.alive and state.farming and state.session == session do
+            local ok, err = pcall(farmStep)
+            if not ok then
+                warn("[BF]", err)
+                stopFarm("Loi, xem F9")
+            end
+            task.wait(CONFIG.AttackInterval)
+        end
+    end)
+end
+
+connect(RunService.Heartbeat, function(dt)
+    local _, _, root = getCharacter()
+    if not root then return end
+    state.lastPos = root.Position
+    if not state.farming or not state.goal then return end
+    local delta = state.goal - root.Position
+    local step = CONFIG.Speed * math.min(dt, 0.1)
+    local pos = state.goal
+    if delta.Magnitude > step then pos = root.Position + delta.Unit * step end
+    local rotation = state.lookDown and CFrame.Angles(-math.pi / 2, 0, 0) or CFrame.new()
+    root.CFrame = CFrame.new(pos) * rotation
+    root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+end)
+
+connect(RunService.Stepped, function()
+    if not (state.farming and state.goal) then
+        -- khong co diem bay toi thi tra va cham, tranh roi xuyen san
+        if next(savedCollide) then restoreCollision() end
+        return
+    end
+    local char = LocalPlayer.Character
+    if not char then return end
+    for _, p in ipairs(char:GetDescendants()) do
+        if p:IsA("BasePart") and p.CanCollide then
+            savedCollide[p] = true
+            p.CanCollide = false
+        end
+    end
+end)
+
+connect(LocalPlayer.Idled, function()
+    pcall(function()
+        VirtualUser:CaptureController()
+        VirtualUser:ClickButton2(Vector2.new(0, 0))
+    end)
+end)
+
+----------------------------------------------------------------- GUI
+gui = Instance.new("ScreenGui")
+gui.Name, gui.ResetOnSpawn = "BF_Farm", false
+if not pcall(function() gui.Parent = gethui and gethui() or game:GetService("CoreGui") end) then
+    gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+end
+
+local frame = Instance.new("Frame", gui)
+frame.Size, frame.Position = UDim2.fromOffset(240, 242), UDim2.fromOffset(10, 60)
+frame.BackgroundColor3, frame.Active = Color3.fromRGB(25, 25, 30), true
+
+local function make(class, text, x, y, w, h)
+    local o = Instance.new(class, frame)
+    o.Position, o.Size = UDim2.fromOffset(x, y), UDim2.fromOffset(w, h)
+    o.BackgroundColor3, o.TextColor3 = Color3.fromRGB(50, 50, 60), Color3.new(1, 1, 1)
+    o.Font, o.TextSize, o.Text, o.TextWrapped = Enum.Font.Gotham, 13, text, true
+    return o
+end
+
+local title   = make("TextLabel", "BF Auto Farm (keo o day)", 4, 4, 232, 22)
+local status  = make("TextLabel", "Dung gan bai quai roi bam Quet", 4, 30, 232, 46)
+local bScan   = make("TextButton", "Quet", 4, 80, 148, 28)
+local bClose  = make("TextButton", "Dong", 156, 80, 80, 28)
+local bPrev   = make("TextButton", "<", 4, 112, 32, 28)
+local mobText = make("TextLabel", "-", 40, 112, 160, 28)
+local bNext   = make("TextButton", ">", 204, 112, 32, 28)
+local bFarm   = make("TextButton", "FARM: TAT", 4, 144, 232, 28)
+local bDown   = make("TextButton", "Cao -", 4, 176, 114, 28)
+local bUp     = make("TextButton", "Cao +", 122, 176, 114, 28)
+local bRecord = make("TextButton", "Ghi quest", 4, 208, 114, 28)
+local bAuto   = make("TextButton", "Auto Q: TAT", 122, 208, 114, 28)
+
+setStatus = function(text) if status.Parent then status.Text = text end end
+
+local function refresh()
+    mobText.Text = state.mobNames[state.selected] or "-"
+    bFarm.Text = state.farming and ("FARM: BAT - " .. state.farmName) or "FARM: TAT"
+    bAuto.Text = state.autoQuest and "Auto Q: BAT" or "Auto Q: TAT"
+    bRecord.Text = state.recording and "Xong ghi" or "Ghi quest"
+end
+
+local function onTap(button, fn)
+    connect(button.Activated, function()
+        local ok, err = pcall(fn)
+        if not ok then warn("[BF]", err) setStatus("Loi, xem F9") end
+        refresh()
+    end)
+end
+
+local function cycle(step)
+    local n = #state.mobNames
+    if n == 0 then return end
+    if state.farming then stopFarm("Doi quai, bam FARM lai") end
+    state.selected = (state.selected - 1 + step) % n + 1
+end
+
+onTap(bScan, scanMobs)
+onTap(bPrev, function() cycle(-1) end)
+onTap(bNext, function() cycle(1) end)
+onTap(bFarm, toggleFarm)
+onTap(bDown, function() CONFIG.Height = math.max(0, CONFIG.Height - 2) end)
+onTap(bUp, function() CONFIG.Height = math.min(40, CONFIG.Height + 2) end)
+onTap(bRecord, toggleRecord)
+onTap(bAuto, function()
+    if not state.quest or not state.quest.guiPath then
+        setStatus("Chua co du lieu quest, bam Ghi quest truoc")
+        return
+    end
+    state.autoQuest, state.questFails = not state.autoQuest, 0
+end)
+
+connect(RunService.Heartbeat, refresh)
+
+local dragStart, frameStart
+connect(title.InputBegan, function(input)
+    if input.UserInputType == Enum.UserInputType.Touch
+        or input.UserInputType == Enum.UserInputType.MouseButton1 then
+        dragStart, frameStart = input.Position, frame.Position
+    end
+end)
+connect(UserInput.InputChanged, function(input)
+    if dragStart and (input.UserInputType == Enum.UserInputType.Touch
+        or input.UserInputType == Enum.UserInputType.MouseMovement) then
+        local d = input.Position - dragStart
+        frame.Position = frameStart + UDim2.fromOffset(d.X, d.Y)
+    end
+end)
+connect(UserInput.InputEnded, function(input)
+    if input.UserInputType == Enum.UserInputType.Touch
+        or input.UserInputType == Enum.UserInputType.MouseButton1 then
+        dragStart = nil
+    end
+end)
+
+local function destroy()
+    state.alive, state.farming, state.recording = false, false, false
+    if env.BF_Hook then env.BF_Hook.listener = nil end
+    for _, c in ipairs(connections) do c:Disconnect() end
+    restoreCollision()
+    if gui then gui:Destroy() end
+    env.BF_Farm = nil
+end
+
+onTap(bClose, destroy)
+env.BF_Farm = { destroy = destroy }
+loadQuestOverride()
