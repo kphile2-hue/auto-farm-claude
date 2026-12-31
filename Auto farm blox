@@ -1,8 +1,8 @@
 --[[
-  Blox Fruits Auto Farm v13 - Delta X
+  Blox Fruits Auto Farm v14 - Delta X
   Target: Blox Fruits, GameId 994732206, PlaceVersion 479 (Sea 3).
 
-  Da chay trong game (30/12/2026): Auto Level (v7), menu + farm cua v9. Phan danh, gom, bay, CDK va cac tinh nang them o v10-v13 CHUA test trong game.
+  Da chay trong game (30/12/2026): Auto Level (v7), menu + farm cua v9. Phan danh, gom, bay, CDK va cac tinh nang them o v10-v14 CHUA test trong game.
 
   Lay tu code client da decompile (30/12/2026):
     - Quest       : require(ReplicatedStorage.Quests)[ten][so] = { LevelReq, Task = { [quai] = so luong } }
@@ -17,14 +17,19 @@
     - Server      : ReplicatedStorage.__ServerBrowser("list" / "teleport", jobId); CommF_("TravelMain"/"TravelDressrosa"/"TravelZou")
     - Tui vat lieu: RF/JuiceNetworkRF({ Context = "GetRecipesAndMaterials" }).Materials
     - Danh ca bay : CombatUtil.CanCharacterMeleeAoe -> 10 neu dang Buddha, con lai 1 quai moi don.
-                    Code server khong xem duoc nen script tu do 4 kieu gui don (HIT_STYLES) va giu kieu lam bay quai mat mau nhanh nhat
+                    Code server khong xem duoc nen script tu do 5 kieu gui don (HIT_STYLES) va giu kieu lam bay quai mat mau nhanh nhat
     - Lay kiem    : CommF_("LoadItem", ten)
   Lay tu script CDK cu tren Scribd (nguoi dung gui 30/12/2026, chua kiem tren ban 479): bang CDK, ten quai va cach qua 6 thu thach.
   Lay tu script redz hub ma nguon mo (nguoi dung gui 30/12/2026): bang REDZ, lenh "Cousin" "Buy", "activateColor", ten Elite.
     Trong do requestEntrance da thay trong code game (AnimateEntrance: tra ve Vector3 thi dat nhan vat toi do), con lai chua doi chieu duoc.
   Script thu hai nguoi dung gui (31 loai tinh nang, khoang 1 nam tuoi): toa do dao, ten boss, kieu "moi con 1 don".
   Da doi chieu voi code game: RaidsNpc, Awakener, BuyItem, BuyHaki, cac lenh hoc vo, GetFruits, AddPoint, ClaimBerry, FishingRequest, Bones,
-    LegendarySwordDealer, ColorsDealer, Redeem. Chua doi chieu duoc: tag _ChestTagged, nut mo raid, hu goi Tyrant, danh sach code.
+    LegendarySwordDealer, ColorsDealer, Redeem. Chua doi chieu duoc: hu goi Tyrant, danh sach code.
+  Ban khoi phuc Black Hub (nguoi dung gui 31/12/2026; chi lay ten remote, vi tri, thu tu buoc, khong chep code):
+    kieu gui don do dai 0, cho dat cua Yama / Tushita / Rainbow Haki / race V2 / Skull Guitar, hop gacha ZiolesGacha.
+    Tag _ChestTagged va nut RaidSummon.Button.Main.ClickDetector trung voi v13.
+  Code game ban 479 xac nhan: GuitarPuzzleProgress, gravestoneEvent, soulGuitarBuy (HauntedPuzzle, DialoguesList), TushitaProgress (QuestSea3),
+    HornedMan, Alchemist, EliteHunter Progress, huong chieu = require(ReplicatedStorage.Mouse).Hit (MovesetClientRunner), Global.casFunc.
   Lay tu wiki (khong co trong code game, script doi chieu lai voi bang quest luc chay): bang MATERIALS, GODHUMAN.
   Gia dinh, can xem lai trong game: ten boss trong BOSS, ten tool "God's Chalice" / "Sweet Chalice", khu "Castle on the Sea".
   Chay lai script se tu don ban cu.
@@ -34,7 +39,7 @@ if not game:IsLoaded() then game.Loaded:Wait() end
 
 ----------------------------------------------------------------- CONFIG
 local CONFIG = {
-    Version            = "v13",
+    Version            = "v14",
     ExpectedGameId     = 994732206,
     TestedPlaceVersion = 479,       -- khac ban nay thi chi canh bao
     LoaderUrl          = "https://raw.githubusercontent.com/kphile2-hue/auto-farm-claude/main/Auto%20farm%20blox",
@@ -95,6 +100,7 @@ local HIT_STYLES = {
     { name = "Mỗi con 1 phát", kind = "hits", length = 1e-7 },
     { name = "Mỗi con 1 đòn",  kind = "attacks", length = 1e-7 },
     { name = "Xoay vòng",   kind = "turn", length = 0.4 },
+    { name = "Cả bầy 0 giây", kind = "turn", length = 0, once = true },     -- cach Black Hub gui: 1 don, con dau lam chinh, ca bay kem theo
 }
 local SAFE_STYLE = 4                -- kieu da trung trong game, dung khi chua do
 
@@ -132,7 +138,7 @@ local REDZ = {
     submarine  = Vector3.new(-16246, 38, 1376),
     hakiColors = { ["Hot pink"] = "Winter Sky", ["Really red"] = "Pure Red", ["Oyster"] = "Snow White" },
     padOff     = "Dark stone grey",
-    gacha      = { kind = "Cousin", args = { "Buy" } },
+    gacha      = { kind = "Net", box = "ZiolesGacha" },       -- ten hop lay tu Black Hub, chua thu
     spots = {       -- cho quai o, chi dung khi khong thay NPC quest
         {
             ["Military Spy"] = Vector3.new(-5850, 77, 8848), ["Pirate"] = Vector3.new(-1211, 5, 3916),
@@ -212,11 +218,13 @@ local options = {                   -- luu vao file, doi trong menu
     weapon = "Melee", mob = nil, material = "Conjured Cocoa", speed = 250, lift = 0,
     takeQuest = true, bring = true, fast = true, buso = true, attackSpeed = "Nhanh",
     buyGodhuman = true, autoSea = false, hopBoss = false, hopElite = false, portal = true, resume = true,
-    tweenFruit = false, autoStore = false, autoGacha = false, gacha = nil, visited = {}, hitStyles = {},
+    tweenFruit = false, autoStore = false, autoGacha = false, gacha = nil, visited = {}, hitStyles14 = {},
     boss = "Tất cả boss", hopEmpty = false, chip = "Flame", buyChip = true, autoAwaken = false, island = nil,
     tradeBones = false, legendSword = false, hakiColor = false, autoStats = false, stats = {},
     espFruit = false, espChest = false, espBerry = false, espBoss = false, fullBright = false, noFog = false, no3d = false,
     waterWalk = false, infJump = false, walk = 0,
+    mastery = "Blox Fruit", masteryAt = "Haunted Castle", finishAt = 30, skillHold = 0.1, skills = { Z = true, X = true, C = true },
+    buyGuitar = false, snipe = false, snipeFruit = nil, rejoin = true,
 }
 local state = {
     alive = true, mode = nil, mobNames = {}, homes = {}, npcPos = {}, polls = {},
@@ -355,6 +363,7 @@ local function loadSettings()
     options.tweenFruit, options.autoGacha = false, false
     -- Thu ton tien thi moi lan mo lai phai tu bat
     options.tradeBones, options.legendSword, options.hakiColor, options.no3d = false, false, false, false
+    options.snipe, options.buyGuitar = false, false
     return nil
 end
 
@@ -694,6 +703,8 @@ local function handleQuest(rootPos, choose)
     return true
 end
 
+local Extra = { background = {}, stock = {}, fruits = {} }
+
 ----------------------------------------------------------------- MOBS
 local function enemyParts(model)
     if CONFIG.IgnoreNames[model.Name] or not model:IsA("Model") then return nil end
@@ -750,10 +761,11 @@ local function choosePack(from, keep)
         end
     end
     if not stay then state.anchor = nearest end
+    if state.pin and nearest then state.anchor = state.pin end
     local pack = {}
     for _, e in ipairs(alive) do
         e.dist = (e.root.Position - state.anchor).Magnitude
-        if e.dist <= CONFIG.BringRadius then table.insert(pack, e) end
+        if e.dist <= (state.pin and 450 or CONFIG.BringRadius) then table.insert(pack, e) end
     end
     table.sort(pack, function(a, b) return a.dist < b.dist end)
     state.pack = pack
@@ -834,7 +846,7 @@ end
 
 ----------------------------------------------------------------- COMBAT
 local function resetAttack()
-    state.attack = { step = state.learned[options.weapon] or 1, spent = 0, lastCall = 0, confirmed = false }
+    state.attack = { step = state.learned[(state.weaponNow or options.weapon)] or 1, spent = 0, lastCall = 0, confirmed = false }
 end
 
 local function attackSpeed()
@@ -847,7 +859,7 @@ end
 local function equipWeapon(char, hum)
     local function right(tool)
         if state.holdTool then return tool.Name == state.holdTool end
-        return tool.ToolTip == options.weapon
+        return tool.ToolTip == (state.finishing and state.finisher or state.weaponNow or options.weapon)
     end
     local held = char:FindFirstChildOfClass("Tool")
     if held and right(held) then return held end
@@ -886,13 +898,13 @@ local function hitPart(model)
 end
 
 local function hitStyle()
-    local index = state.tune and state.tune.index or options.hitStyles[options.weapon]
+    local index = state.tune and state.tune.index or options.hitStyles14[(state.weaponNow or options.weapon)]
     return HIT_STYLES[index] or HIT_STYLES[SAFE_STYLE]
 end
 
 -- Do lan luot tung kieu gui don khi co tu 2 quai trong tam; kieu nao mat mau nhieu nhat thi luu lai
 local function tuneHits()
-    if options.hitStyles[options.weapon] or not state.attack.confirmed then return end
+    if options.hitStyles14[(state.weaponNow or options.weapon)] or not state.attack.confirmed then return end
     local now = os.clock()
     local tune = state.tune
     if (state.inRange or 0) < 2 then
@@ -917,7 +929,7 @@ local function tuneHits()
         if tune.scores[i] > tune.scores[best] then best = i end
         table.insert(lines, style.name .. " " .. math.floor(tune.scores[i]))
     end
-    options.hitStyles[options.weapon], state.tune = best, nil
+    options.hitStyles14[(state.weaponNow or options.weapon)], state.tune = best, nil
     state.tuneText = table.concat(lines, " | ")
     print("[BF] Do kieu danh (mau mat moi giay):", state.tuneText, "-> dung", HIT_STYLES[best].name)
     saveSettings()
@@ -930,7 +942,8 @@ local ATTACKS = {
         local hits, now = {}, os.clock()
         for _, e in ipairs(root and state.pack or {}) do
             local part = e.model.Parent and e.hum.Health > 0 and hitPart(e.model)
-            if part and #hits < CONFIG.MaxTargets and (part.Position - root.Position).Magnitude <= CONFIG.FastRange then
+            local spared = state.finisher and e.hum.Health / math.max(tonumber(e.hum.MaxHealth) or 0, e.hum.Health, 1) <= options.finishAt / 100
+            if part and not spared and #hits < CONFIG.MaxTargets and (part.Position - root.Position).Magnitude <= CONFIG.FastRange then
                 table.insert(hits, { e.model, part })
                 local h = state.hurt[e.model]
                 if h and not h.since then h.since = now end
@@ -943,7 +956,7 @@ local ATTACKS = {
         local function register()
             state.combo = state.combo % CONFIG.FastCombo + 1
             state.sent = state.sent + 1
-            if style.length then remote:FireServer(style.length, state.combo) else remote:FireServer() end
+            if style.length == 0 then remote:FireServer(0) elseif style.length then remote:FireServer(style.length, state.combo) else remote:FireServer() end
         end
         local function hit(part, others)
             state.sent = state.sent + 1
@@ -962,7 +975,7 @@ local ATTACKS = {
                 hit(h[2], {})
             end
         else
-            for _ = 1, attackSpeed().burst do
+            for _ = 1, style.once and 1 or attackSpeed().burst do
                 state.turn = state.turn % #hits + 1
                 local others = {}
                 for n, h in ipairs(hits) do
@@ -1026,7 +1039,7 @@ local function attackPlan()
         if only == "fast" or only == "gun" then far(only) else near(only) end
         return plan
     end
-    if options.weapon == "Gun" then
+    if (state.weaponNow or options.weapon) == "Gun" then
         far("gun")
     else
         if gameData.sendHits and options.fast then far("fast") end
@@ -1054,7 +1067,7 @@ local function trackAttack(dropped)
     a.lastCall = now
     if dropped then
         a.confirmed, a.spent = true, 0
-        state.learned[options.weapon] = a.step
+        state.learned[(state.weaponNow or options.weapon)] = a.step
     elseif a.confirmed then
         if a.spent > CONFIG.AttackLost then a.confirmed, a.spent = false, 0 end
     elseif a.spent > CONFIG.AttackTrial then
@@ -1075,7 +1088,9 @@ end
 
 local function restoreMobs()
     for part in pairs(mobCollide) do
-        if part.Parent then part.CanCollide = true end
+        if part.Parent then
+            if part:IsA("Humanoid") then part.PlatformStand = false else part.CanCollide = true end
+        end
         mobCollide[part] = nil
     end
 end
@@ -1982,7 +1997,15 @@ local function gachaStep()
         if g.kind == "Cousin" then
             ok, reply = ask("Cousin", table.unpack(g.args))
         else
-            ok, reply = askRemote(netRemote("RF/GachaNetworkRF"), { Context = "Purchase", BoxName = g.box })
+            local remote = netRemote("RF/GachaNetworkRF")
+            local seen, info = askRemote(remote, { Context = "Check", BoxName = g.box, SpokeNPC = "Blox Fruit Gacha" })
+            local rest = seen and type(info) == "table" and info.Cooldown
+            if type(rest) == "table" and rest.RequirementMet == false then
+                local left = type(rest.TimeEnds) == "number" and math.max(0, rest.TimeEnds - os.time())
+                state.gachaText = left and "Chưa tới lượt, còn " .. math.ceil(left / 60) .. " phút" or "Chưa tới lượt quay"
+                return
+            end
+            ok, reply = askRemote(remote, { Context = "Purchase", BoxName = g.box })
         end
         if type(reply) == "table" then
             local encoded, json = pcall(function() return HttpService:JSONEncode(reply) end)
@@ -2007,9 +2030,10 @@ local function cakeSkill()
 end
 
 local function fight(char, hum, root)
+    if state.casting and state.goal then return end         -- dang bam chieu thi giu nguyen vu khi va cho dung
     if state.holdTool and not equipWeapon(char, hum) then return idle("Đang lấy " .. state.holdTool) end
     local tool = equipWeapon(char, hum)
-    if not tool then return idle("Không có vũ khí loại " .. options.weapon) end
+    if not tool then return idle("Không có vũ khí loại " .. (state.weaponNow or options.weapon)) end
     useBuso(char)
     local step = attackStep()
     local far = isFar(step.kind)
@@ -2030,6 +2054,13 @@ local function fight(char, hum, root)
         state.goal, state.lookDown = state.anchor + Vector3.new(0, CONFIG.RestHeight, 0), false
         setStatus("Máu thấp, nghỉ trên cao\n" .. math.floor(health * 100) .. "%")
         return
+    end
+
+    if state.finisher and Extra.finish(char, hum) then return end
+    if state.wait then
+        state.strike = nil
+        state.goal, state.lookDown = state.anchor + Vector3.new(0, attackHeight(), 0), false
+        return setStatus("Đang gom quái, đủ mới đánh\n" .. (state.extra or ""))
     end
 
     -- Danh thuong thi don bam huong nguoi nen phai cui xuong; danh nhanh thi dung thang cho khoi rung
@@ -2095,6 +2126,7 @@ local function setMode(key)
     state.strike, state.holdTool, state.hurt = nil, nil, setmetatable({}, { __mode = "k" })
     restoreMobs()
     state.tune, state.inRange = nil, 0
+    if Extra.reset then Extra.reset() end
     state.emptySince, state.raidSeen, state.pressAt, state.kenRest, state.pot, state.chest = nil, nil, nil, nil, nil, nil
     resetAttack()
     restoreCollisionIfIdle()
@@ -2120,7 +2152,6 @@ end
 
 ----------------------------------------------------------------- EXTRA
 -- Nguon ten boss, toa do, chip: 2 script nguoi dung gui. Lenh server da doi chieu voi code game ban 479.
-local Extra = { background = {}, stock = {}, fruits = {} }
 
 do local function build()
 local CollectionService = game:GetService("CollectionService")
@@ -2291,16 +2322,6 @@ local function litEyes()
     return count
 end
 
-local function useSkills()
-    local vim = game:GetService("VirtualInputManager")
-    for _, key in ipairs({ "Z", "X", "C" }) do
-        vim:SendKeyEvent(true, Enum.KeyCode[key], false, game)
-        task.wait(0.1)
-        vim:SendKeyEvent(false, Enum.KeyCode[key], false, game)
-        task.wait(0.4)
-    end
-end
-
 MODES.tyrant = { label = "Tyrant of the Skies", sea = 3, think = function(rootPos)
     local boss = hunt(rootPos, { "Tyrant of the Skies" })
     if boss then return boss == "move" end
@@ -2315,7 +2336,9 @@ MODES.tyrant = { label = "Tyrant of the Skies", sea = 3, think = function(rootPo
     if flyTo(rootPos, TYRANT.pots[state.pot], "4 mắt đã sáng, đập hũ " .. state.pot .. "/" .. #TYRANT.pots) then
         local char, hum = getCharacter()
         if char then equipWeapon(char, hum) end
-        useSkills()
+        if state.casting then return true end
+        local pot = TYRANT.pots[state.pot]
+        Extra.cast({ "Z", "X", "C" }, function() return pot end)
         state.pot = state.pot % #TYRANT.pots + 1
     end
     return true
@@ -2731,6 +2754,7 @@ local CODES = {
     "KITT_RESET", "Sub2CaptainMaui", "kittgaming", "Sub2Fer999", "Enyu_is_Pro", "Magicbus", "JCWK", "Starcodeheo", "Bluxxy", "fudd10_v2",
     "SUB2GAMERROBOT_EXP1", "Sub2NoobMaster123", "Sub2UncleKizaru", "Sub2Daigrock", "Axiore", "TantaiGaming", "StrawHatMaine", "Sub2OfficialNoobie",
     "Fudd10", "Bignews", "TheGreatAce", "SECRET_ADMIN", "SUB2GAMERROBOT_RESET1",
+    "EASTEREXP", "LIGHTNINGABUSE", "1LOSTADMIN", "ZIOLES", "1BILLION", "3BVISITS", "2DIEMAUAKSID", "BINZINCHAUBU49", "HOMELESS", "EDAZIMEFIN34",
 }
 function Extra.redeemAll()
     if Extra.redeeming then return end
@@ -2882,7 +2906,446 @@ function Extra.lessLag()
     setStatus("Đã giảm đồ hoạ " .. count .. " vật\nVào lại server là về như cũ")
 end
 
+----------------------------------------------------------------- v14: ngam va dung chieu
+-- MovesetClientRunner cua game lay huong chieu tu require(ReplicatedStorage.Mouse).Hit, nen chi viec dat Hit vao quai
+local AIM = { module = nil, askAt = 0, at = nil, saved = nil }
+
+local function aimAt(pos)
+    if pos and not AIM.module and os.clock() >= AIM.askAt then
+        AIM.askAt = os.clock() + 30         -- doc loi thi lat nua thu lai
+        AIM.module = loadModule({ "ReplicatedStorage", "Mouse" })
+        print("[BF] Ngam chieu:", AIM.module and "OK" or "khong doc duoc module Mouse")
+    end
+    if not AIM.module then return end
+    if pos and not AIM.at then AIM.saved = rawget(AIM.module, "Hit") end
+    local value = pos and CFrame.new(pos) or AIM.saved
+    if pos or AIM.at then
+        local ok, err = pcall(rawset, AIM.module, "Hit", value)
+        if not ok then
+            AIM.module, pos = nil, nil          -- bang bi khoa: thoi ngam, chieu van bam binh thuong
+            print("[BF] Khong ngam duoc:", err)
+        end
+    end
+    AIM.at = pos
+end
+
+connect(RunService.Heartbeat, function()
+    if AIM.at and AIM.module then pcall(rawset, AIM.module, "Hit", CFrame.new(AIM.at)) end
+end)
+
+-- Hai cach bam chieu: phim ao, hoac goi thang ham bam chieu ma game de trong Global.casFunc
+local PRESS = {
+    function(key, down) game:GetService("VirtualInputManager"):SendKeyEvent(down, Enum.KeyCode[key], false, game) end,
+    function(key, down)
+        useGameIdentity()
+        local fn = require(Replicated.Global).casFunc
+        if type(fn) ~= "function" then return end
+        local phase = down and Enum.UserInputState.Begin or Enum.UserInputState.End
+        fn("DevilFruit", phase, { UserInputState = phase, KeyCode = Enum.KeyCode[key], UserInputType = Enum.UserInputType.Keyboard }, Enum.KeyCode[key])
+    end,
+}
+
+-- Dung lan luot cac chieu vao mot vi tri; chay rieng, moi luc chi mot luot
+local function castSkills(keys, where)
+    if state.casting then return end
+    state.casting = true
+    local way = state.castWay or 1
+    task.spawn(function()
+        for _, key in ipairs(keys) do
+            local pos = where()
+            if not (pos and state.alive and state.mode) then break end
+            aimAt(pos)
+            local ok, err = pcall(PRESS[way], key, true)
+            task.wait(options.skillHold)
+            pcall(PRESS[way], key, false)
+            if not ok and Extra.castError ~= way then
+                Extra.castError = way
+                print("[BF] Bam chieu", way, "loi:", err)
+            end
+            task.wait(0.25)
+        end
+        aimAt(nil)
+        state.casting = false
+    end)
+end
+
+local function skillKeys()
+    local keys = {}
+    for _, key in ipairs({ "Z", "X", "C", "V", "F" }) do
+        if options.skills[key] then table.insert(keys, key) end
+    end
+    return keys
+end
+
+----------------------------------------------------------------- mastery
+-- Trai va sung: danh bang vo toi khi ca bay con it mau, roi doi vu khi va ket lieu bang chieu. Kiem: cam kiem danh luon
+local MASTERY = { kinds = { "Blox Fruit", "Gun", "Sword" }, places = { "Haunted Castle", "Quái gần nhất", "Quái đã chọn" }, height = 22, useless = 8 }
+Extra.mastery = MASTERY
+
+local function useWeapon(kind)
+    if state.weaponNow == kind then return end
+    state.weaponNow, state.tune = kind, nil
+    resetAttack()
+end
+
+local function weak(e) return e.hum.Health / math.max(tonumber(e.hum.MaxHealth) or 0, e.hum.Health, 1) <= options.finishAt / 100 end
+
+-- true = dang ket lieu, khong danh thuong
+function Extra.finish(char, hum)
+    for _, e in ipairs(state.pack) do
+        if not weak(e) then
+            local was = state.finishing
+            state.finishAt, state.finishing = nil, nil
+            return was == true          -- vua ket lieu xong: doi mot nhip de cam lai vo
+        end
+    end
+    state.finishing = true
+    state.strike, state.goal, state.lookDown = nil, state.anchor + Vector3.new(0, MASTERY.height, 0), false
+    local tool
+    for _, holder in ipairs({ char, LocalPlayer:FindFirstChildOfClass("Backpack") }) do
+        for _, t in ipairs(holder and holder:GetChildren() or {}) do
+            if t:IsA("Tool") and t.ToolTip == state.finisher then tool = tool or t end
+        end
+    end
+    if not tool then return idle("Không có " .. state.finisher .. " trên người\nCầm hoặc ăn trái trước đã") end
+    if tool.Parent ~= char then
+        hum:EquipTool(tool)
+        state.finishAt = nil
+        setStatus("Quái yếu rồi, đổi sang " .. tool.Name)
+        return true
+    end
+    local now = os.clock()
+    state.finishAt = state.finishAt or now
+    if watchPack() then state.finishAt = now end
+    if now - state.finishAt > MASTERY.useless then
+        state.castWay, state.finishAt = (state.castWay or 1) % #PRESS + 1, now
+        print("[BF] Chieu khong trung, doi sang cach bam", state.castWay)
+    end
+    if state.finisher == "Gun" then pcall(ATTACKS.gun) end
+    local keys = skillKeys()
+    if #keys > 0 then
+        castSkills(keys, function()
+            local e = state.pack[1]
+            return e and e.root.Parent and e.root.Position
+        end)
+    end
+    setStatus("Kết liễu bằng " .. tool.Name .. "\n" .. (#keys > 0 and "Chiêu " .. table.concat(keys, " ") or "Chưa bật chiêu nào") .. "  •  " .. #state.pack .. " con")
+    return true
+end
+
+MODES.mastery = { label = "Farm Mastery", think = function(rootPos)
+    local sword = options.mastery == "Sword"
+    useWeapon(sword and "Sword" or "Melee")
+    state.finisher = not sword and options.mastery or nil
+    state.extra = "Mastery " .. options.mastery
+    if options.masteryAt == MASTERY.places[1] then
+        if not findNpc(BONE_QUESTS[1]) then return idle("Haunted Castle ở Sea 3\nĐổi chỗ farm sang Quái gần nhất") end
+        return farmGroup(rootPos, BONE_QUESTS)
+    end
+    return MODES[options.masteryAt == MASTERY.places[3] and options.mob and "mob" or "near"].think(rootPos)
+end, free = true }
+
+----------------------------------------------------------------- Yama, Tushita
+-- Nguon: Black Hub (nguoi dung gui) + QuestSea3 cua game cho TushitaProgress
+local SWORDS = {
+    elites = 30,
+    yama   = Vector3.new(5252, 17, 454),
+    torch  = Vector3.new(5714, 19, 254),        -- cho nhan Holy Torch khi rip_indra dang song
+    gate   = "Longma",
+}
+
+local function owns(name)
+    if hasTool(name) then return true end
+    local p = poll("own " .. name, 60, function()
+        local reply = commF():InvokeServer("LoadItem", name)
+        return reply == true or reply == 1
+    end)
+    return p.value == true and hasTool(name)
+end
+
+MODES.yama = { label = "Auto Yama", free = true, sea = 3, think = function(rootPos)
+    if owns("Yama") then return idle("Có Yama rồi") end
+    local p = poll("eliteCount", 15, function()
+        local reply = commF():InvokeServer("EliteHunter", "Progress")
+        return tonumber(reply) or tonumber(string.match(tostring(reply), "%d+"))
+    end)
+    if not p.value then return idle(p.count > 0 and "Không đọc được số Elite đã hạ" or "Đang hỏi số Elite đã hạ...") end
+    if p.value < SWORDS.elites then
+        local busy = thinkElite(rootPos)
+        state.extra = "Yama: Elite " .. p.value .. "/" .. SWORDS.elites
+        return busy
+    end
+    local katana = resolvePath({ "Workspace", "Map", "Waterfall", "SealedKatana" })
+    if not flyTo(rootPos, katana and pivot(katana) or SWORDS.yama, "Đủ Elite, tới rút Yama") then return true end
+    local click = katana and katana:FindFirstChildWhichIsA("ClickDetector", true)
+    if not click then return idle("Không thấy kiếm phong ấn, chờ đảo tải") end
+    if not fireclickdetector then return idle("Delta không bấm kiếm hộ được\nCậu bấm tay nha") end
+    fireclickdetector(click)
+    setStatus("Đang rút Yama\nRút trượt thì máu tụt, script rút lại liên tục")
+    task.wait(0.4)
+    return true
+end }
+
+-- Cam duoc, thap 5 cho. Goi tu xa truoc, cai nao server khong nhan moi bay toi
+local function lightTushita(rootPos, torches)
+    local char, hum = getCharacter()
+    state.holdTool = "Holy Torch"
+    if char then equipWeapon(char, hum) end
+    for i = 1, 5 do
+        if not torches[i] then
+            local part = resolvePath({ "Workspace", "Map", "Turtle", "QuestTorches", "Torch" .. i })
+            if state.torchFar and part and not flyTo(rootPos, pivot(part), "Tushita: thắp đuốc " .. i .. "/5") then return true end
+            local ok, lit = ask("TushitaProgress", "Torch", i)
+            print("[BF] Tushita Torch", i, ok, tostring(lit))
+            if not lit and state.torchFar then
+                local _, _, root = getCharacter()
+                touchPart(root, part and part:IsA("BasePart") and part or nil)
+            end
+        end
+    end
+    state.torchFar, state.polls.tushita = true, nil
+    setStatus("Tushita: đang thắp đuốc")
+    return true
+end
+
+MODES.tushita = { label = "Auto Tushita", free = true, sea = 3, think = function(rootPos)
+    if owns("Tushita") then return idle("Có Tushita rồi") end
+    local p = poll("tushita", 10, function() return commF():InvokeServer("TushitaProgress") end)
+    local v = p.value
+    if type(v) ~= "table" then return idle(p.count > 0 and "Không đọc được tiến độ Tushita" or "Đang hỏi tiến độ Tushita...") end
+    if v.OpenedDoor then
+        local boss = hunt(rootPos, { SWORDS.gate })
+        if boss then return boss == "move" end
+        return waitOrHop("Cửa Tushita mở rồi, chờ Longma ra")
+    end
+    if hasTool("Holy Torch") then return lightTushita(rootPos, type(v.Torches) == "table" and v.Torches or {}) end
+    if findBoss(BOSS.indra) then
+        if flyTo(rootPos, SWORDS.torch, "rip_indra đang sống, đi lấy đuốc") then
+            local _, hum = getCharacter()
+            if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+            setStatus("Tushita: đang nhận Holy Torch\nĐừng để rip_indra chết trước")
+        end
+        return true
+    end
+    local busy = thinkIndra(rootPos)
+    state.extra = "Tushita: cần gọi rip_indra trước"
+    return busy
+end }
+
+----------------------------------------------------------------- Rainbow haki
+local RAINBOW = {
+    npc = Vector3.new(-11892, 931, -8760),
+    bosses = {      -- dao Hydra doi boss, nen de ca ten cu lan moi
+        { names = { "Stone" }, pos = Vector3.new(-1086, 39, 6769) },
+        { names = { "Hydra Leader", "Island Empress" }, pos = Vector3.new(5822, 1019, -74) },
+        { names = { "Kilo Admiral" }, pos = Vector3.new(2878, 424, -7207) },
+        { names = { "Captain Elephant" }, pos = Vector3.new(-13377, 433, -8071) },
+        { names = { "Beautiful Pirate" }, pos = Vector3.new(5284, 23, -111) },
+    },
+}
+
+local function rainbowStep()
+    local known, data = currentQuestData()
+    local title = resolvePath({ "Players", LocalPlayer.Name, "PlayerGui", "Main", "Quest" })
+    local text = ""
+    if title and title.Visible then
+        for _, o in ipairs(title:GetDescendants()) do
+            if o:IsA("TextLabel") then text = text .. " " .. o.Text end
+        end
+    end
+    for i, step in ipairs(RAINBOW.bosses) do
+        for _, name in ipairs(step.names) do
+            if (known and data and mentions(data, { name }, 0)) or string.find(text, name, 1, true) then return i, step end
+        end
+    end
+    return nil
+end
+
+MODES.rainbow = { label = "Auto Rainbow Haki", free = true, sea = 3, think = function(rootPos)
+    local index, step = rainbowStep()
+    if step then
+        local boss = hunt(rootPos, step.names)
+        state.extra = "Rainbow Haki " .. index .. "/" .. #RAINBOW.bosses
+        if boss then return boss == "move" end
+        if flyTo(rootPos, step.pos, "Rainbow Haki: tới chỗ " .. step.names[1]) then
+            setStatus("Rainbow Haki " .. index .. "/" .. #RAINBOW.bosses .. "\nChờ " .. step.names[1] .. " ra lại")
+        end
+        return true
+    end
+    if not flyTo(rootPos, RAINBOW.npc, "Tới Horned Man nhận nhiệm vụ") then return true end
+    local p = poll("horned", 10, function()
+        local reply = commF():InvokeServer("HornedMan")
+        if type(reply) == "string" then commF():InvokeServer("HornedMan", "Bet") end
+        print("[BF] HornedMan:", plain(reply))
+        return reply
+    end)
+    if p.value == 1 then return idle("Xong Rainbow Haki rồi") end
+    return idle("Đang nói chuyện với Horned Man\n" .. (type(p.value) == "string" and plain(p.value) or ""))
+end }
+
+----------------------------------------------------------------- race V2
+local RACE = { npc = Vector3.new(-2780, 73, -3574), pirates = Vector3.new(997, 73, 1241) }
+
+MODES.race = { label = "Nâng tộc V2", free = true, sea = 2, think = function(rootPos)
+    local p = poll("alchemist", 6, function() return commF():InvokeServer("Alchemist", "1") end)
+    local v = p.value
+    if p.count == 0 then return idle("Đang hỏi Alchemist...") end
+    if v == -2 then return idle("Tộc đã lên V2 rồi") end
+    if v == -1 then return idle("Thiếu tiền, cần $500.000") end
+    if v == 0 or v == 2 then
+        if not flyTo(rootPos, RACE.npc, v == 0 and "Tới Alchemist nhận nhiệm vụ" or "Đủ 3 hoa, tới Alchemist") then return true end
+        local _, reply = ask("Alchemist", v == 0 and "2" or "3")
+        state.polls.alchemist = nil
+        return idle("Alchemist: " .. plain(reply))
+    end
+    if v ~= 1 then return idle("Alchemist chưa nhận\nCần xong nhiệm vụ Bartilo và Don Swan trước") end
+    for _, i in ipairs({ 1, 2 }) do
+        local flower = workspace:FindFirstChild("Flower" .. i)
+        if not hasTool("Flower " .. i) and flower and flower:IsA("BasePart") and flower.Transparency < 1 then
+            if flyTo(rootPos, flower.Position - Vector3.new(0, 4, 0), "Nhặt hoa " .. i .. "/3") then
+                local _, _, root = getCharacter()
+                touchPart(root, flower)
+            end
+            return true
+        end
+    end
+    if not hasTool("Flower 3") then
+        if not state.homes["Swan Pirate"] then state.homes["Swan Pirate"] = RACE.pirates end
+        setTargets({ "Swan Pirate" })
+        state.extra = "Hoa 3/3: đánh Swan Pirate cho tới khi rớt"
+        return false
+    end
+    return idle("Chờ hoa còn lại mọc\nHoa đỏ ban ngày, hoa xanh ban đêm")
+end }
+
+----------------------------------------------------------------- Skull Guitar
+-- Nguon: HauntedPuzzle cua game (ten buoc, dap an kiem o may nguoi choi roi moi bao server); vi tri: Black Hub
+local GUITAR = {
+    grave  = Vector3.new(-8655, 141, 6160),
+    swamp  = Vector3.new(-10138, 139, 5903), zombies = 6, zombieRadius = 450,
+    signs  = Vector3.new(-8761, 142, 6086),
+    ghost  = Vector3.new(-9756, 271, 6291),
+    trophy = Vector3.new(-9530, 6, 6055),
+    pipes  = Vector3.new(-9575, 6, 6364),
+    machine = Vector3.new(-9680, 6, 6346),
+}
+
+local function guitarStep(rootPos, pos, text, ...)
+    if not flyTo(rootPos, pos, "Skull Guitar: " .. text) then return true end
+    local shown = "Skull Guitar: " .. text .. "\n"
+    if os.clock() - (state.guitarAt or -99) < 4 then
+        setStatus(shown .. (state.guitarText or "Đã báo server, chờ sang bước sau"))
+        return true
+    end
+    state.guitarAt = os.clock()
+    for _, args in ipairs({ ... }) do
+        local ok, reply = ask(table.unpack(args))
+        print("[BF] Guitar", table.concat({ tostring(args[1]), tostring(args[2]) }, " "), ok, tostring(reply))
+        state.guitarText = type(reply) == "string" and plain(reply) or nil
+        task.wait(0.4)
+    end
+    state.polls.guitar = nil
+    setStatus(shown .. (state.guitarText or "Đã báo server, chờ sang bước sau"))
+    return true
+end
+
+-- 6 Living Zombie phai chet cung luc: gom du ve dam lay roi moi danh
+local function guitarSwamp(rootPos)
+    setTargets({ "Living Zombie" })
+    local folder, near, together = resolvePath(CONFIG.EnemyFolderPath), 0, 0
+    for _, m in ipairs(folder and folder:GetChildren() or {}) do
+        local hum, root = enemyParts(m)
+        if m.Name == "Living Zombie" and hum and hum.Health > 0 then
+            local d = (root.Position - GUITAR.swamp).Magnitude
+            if d <= GUITAR.zombieRadius then near = near + 1 end
+            if d <= 12 then together = together + 1 end
+        end
+    end
+    state.pin = GUITAR.swamp
+    if together >= GUITAR.zombies then state.swampGo = true elseif together == 0 then state.swampGo = false end
+    state.wait = not state.swampGo
+    state.extra = "Skull Guitar 1/5: gom zombie " .. together .. "/" .. GUITAR.zombies
+    if near == 0 then
+        flyTo(rootPos, GUITAR.swamp + Vector3.new(0, 20, 0), "Skull Guitar 1/5: chờ zombie ra")
+        return true
+    end
+    return false
+end
+
+MODES.guitar = { label = "Auto Skull Guitar", free = true, sea = 3, think = function(rootPos)
+    if owns("Skull Guitar") then return idle("Có Skull Guitar rồi") end
+    local p = poll("guitar", 8, function() return commF():InvokeServer("GuitarPuzzleProgress", "Check") end)
+    if p.count == 0 then return idle("Đang hỏi tiến độ Skull Guitar...") end
+    local v = p.value
+    state.pin, state.wait = nil, nil
+    if type(v) ~= "table" then
+        return guitarStep(rootPos, GUITAR.grave, "cầu ở bia mộ, cần đêm trăng tròn", { "gravestoneEvent", 2 }, { "gravestoneEvent", 2, true })
+    end
+    if not v.Swamp then return guitarSwamp(rootPos) end
+    if not v.Gravestones then return guitarStep(rootPos, GUITAR.signs, "2/5 bảng mộ", { "GuitarPuzzleProgress", "Gravestones" }) end
+    if not v.Ghost then return guitarStep(rootPos, GUITAR.ghost, "3/5 hồn ma", { "GuitarPuzzleProgress", "Ghost" }, { "GuitarPuzzleProgress", "Ghost", true }) end
+    if not v.Trophies then return guitarStep(rootPos, GUITAR.trophy, "4/5 cúp", { "GuitarPuzzleProgress", "Trophies" }) end
+    if not v.Pipes then return guitarStep(rootPos, GUITAR.pipes, "5/5 ô màu", { "GuitarPuzzleProgress", "Pipes" }) end
+    if not options.buyGuitar then return idle("Xong 5 câu đố\nBật Đủ đồ thì tự chế, hoặc ra máy chế tay") end
+    if not flyTo(rootPos, GUITAR.machine, "Skull Guitar: tới máy chế") then return true end
+    -- Giong hoi thoai cua game: hoi truoc, tra ve chu la con thieu do
+    local check = poll("guitarBuy", 20, function() return commF():InvokeServer("soulGuitarBuy", true) or false end)
+    if check.count == 0 then return idle("Đang hỏi máy chế...") end
+    if check.value then return idle("Chưa chế được Skull Guitar\n" .. plain(check.value)) end
+    options.buyGuitar = false           -- che mot lan roi tat, khoi tru do lan nua
+    saveSettings()
+    local ok, reply = ask("soulGuitarBuy")
+    print("[BF] soulGuitarBuy", ok, tostring(reply))
+    setMode(nil)
+    setStatus("Skull Guitar\n" .. plain(reply))
+    return true
+end }
+
+----------------------------------------------------------------- canh trai o dealer, tu vao lai khi bi vang
+function Extra.fruitNames()
+    local ok, list = ask("GetFruits", false)
+    local names = {}
+    for _, fruit in next, ok and type(list) == "table" and list or {} do
+        if type(fruit) == "table" and type(fruit.Name) == "string" then table.insert(names, fruit.Name) end
+    end
+    table.sort(names)
+    Extra.fruits = names
+    return names
+end
+
+table.insert(Extra.background, function()
+    if not (options.snipe and options.snipeFruit) or not every("snipeAt", 60) then return end
+    for _, fruit in ipairs(Extra.loadStock()) do
+        if fruit[2] == options.snipeFruit then
+            local ok, reply = ask("PurchaseRawFruit", fruit[2], false)
+            options.snipe = false           -- mua mot lan roi tat, khoi mua lap
+            saveSettings()
+            print("[BF] Canh trai", fruit[2], ok, tostring(reply))
+            setStatus("Có " .. fruit[2] .. " ở dealer\n" .. (ok and Extra.reply(reply) or tostring(reply)))
+            return
+        end
+    end
+end)
+
+pcall(function()
+    connect(game:GetService("GuiService").ErrorMessageChanged, function(message)
+        if not options.rejoin or not message or message == "" or state.hopping or Extra.kicked then return end
+        Extra.kicked = true
+        print("[BF] Mat ket noi:", message)
+        prepareTeleport()
+        task.wait(5)
+        game:GetService("TeleportService"):Teleport(game.PlaceId, LocalPlayer)
+    end)
+end)
+
+function Extra.reset()
+    if AIM.at then aimAt(nil) end
+    for _, key in ipairs({ "weaponNow", "finisher", "finishAt", "finishing", "casting", "pin", "wait", "swampGo", "guitarAt", "guitarText", "torchFar" }) do state[key] = nil end
+end
+Extra.cast = castSkills
+
 function Extra.stop()
+    aimAt(nil)
     for _, key in ipairs({ "fullBright", "noFog", "waterWalk", "no3d" }) do options[key] = false end
     pcall(Extra.applyView)
     Extra.clearEsp()
@@ -2943,7 +3406,10 @@ connect(RunService.Heartbeat, function()
     local now = os.clock()
     if now - state.lastRadius > 1 then
         state.lastRadius = now
-        if sethiddenproperty then pcall(sethiddenproperty, LocalPlayer, "SimulationRadius", math.huge) end
+        if sethiddenproperty then
+            pcall(sethiddenproperty, LocalPlayer, "MaxSimulationRadius", math.huge)
+            pcall(sethiddenproperty, LocalPlayer, "SimulationRadius", math.huge)
+        end
     end
     for _, e in ipairs(state.pack) do
         local h = state.hurt[e.model]
@@ -2958,8 +3424,13 @@ connect(RunService.Heartbeat, function()
                 end
             end
             if e.hum.WalkSpeed ~= 0 then e.hum.WalkSpeed = 0 end
+            if not e.hum.PlatformStand then
+                mobCollide[e.hum] = true
+                e.hum.PlatformStand = true          -- khong cho no tu dung day, xoay nguoi hay nhay ra
+            end
             e.root.CFrame = CFrame.new(state.anchor)
             e.root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+            e.root.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
         end
     end
 end)
@@ -3317,6 +3788,33 @@ do
         if state.mode == "mob" then setMode("mob") end
     end)
     modeToggle(page, "mob", "Có quest thì tự nhận")
+    section(page, "MASTERY")
+    local function plainList(all)
+        return function()
+            local list = {}
+            for _, name in ipairs(all) do table.insert(list, { name, name }) end
+            return list
+        end
+    end
+    local function again() if state.mode == "mastery" then setMode("mastery") end end
+    dropdown(page, "Luyện", plainList(Extra.mastery.kinds), function() return options.mastery end, function(name)
+        options.mastery = name
+        again()
+    end)
+    dropdown(page, "Chỗ farm", plainList(Extra.mastery.places), function() return options.masteryAt end, function(name)
+        options.masteryAt = name
+        again()
+    end)
+    modeToggle(page, "mastery", "Trái, súng: đánh yếu rồi kết liễu bằng chiêu")
+    stepper(page, "Kết liễu khi còn", function() return options.finishAt .. "%" end, function(d)
+        options.finishAt = math.clamp(options.finishAt + d * 5, 10, 60)
+    end)
+    for _, key in ipairs({ "Z", "X", "C", "V", "F" }) do
+        toggle(page, "Dùng chiêu " .. key, nil, function() return options.skills[key] end, function()
+            options.skills[key] = not options.skills[key]
+            saveSettings()
+        end)
+    end
 end
 
 do
@@ -3334,6 +3832,14 @@ do
     optionToggle(page, "autoSea", "Tự qua sea khác", "Khi vật liệu cần không có ở sea này")
     section(page, "CURSED DUAL KATANA")
     modeToggle(page, "cdk", "6 thử thách + boss. Cần Tushita, Yama mastery 350")
+    section(page, "KIẾM, SÚNG")
+    modeToggle(page, "yama", "Đánh đủ 30 Elite rồi tự rút kiếm")
+    modeToggle(page, "tushita", "Lấy đuốc lúc có rip_indra, đánh Longma")
+    modeToggle(page, "guitar", "Giải 5 câu đố. Cần đêm trăng tròn")
+    optionToggle(page, "buyGuitar", "Đủ đồ thì tự chế", "500 Bones, 250 Ecto, 1 Dark Frag, 5.000 F")
+    section(page, "TỘC, HAKI")
+    modeToggle(page, "race", "Tìm 3 hoa, Sea 2. Tốn $500.000")
+    modeToggle(page, "rainbow", "Đánh 5 boss cho Horned Man, Sea 3")
 end
 
 do
@@ -3367,12 +3873,12 @@ do
         return list
     end, function() return options.attackSpeed end, function(name) options.attackSpeed = name end)
     local style = button(page, "Kiểu gửi đòn", "-", "Dò lại", function()
-        options.hitStyles, state.tune, state.tuneText = {}, nil, nil
+        options.hitStyles14, state.tune, state.tuneText = {}, nil, nil
         saveSettings()
         setStatus("Sẽ dò lại kiểu đánh khi có từ 2 quái")
     end)
     table.insert(ui.watchers, function()
-        local picked = HIT_STYLES[options.hitStyles[options.weapon]]
+        local picked = HIT_STYLES[options.hitStyles14[(state.weaponNow or options.weapon)]]
         style.Text = state.tune and "Đang dò: " .. hitStyle().name or picked and "Đang dùng: " .. picked.name or "Tự dò khi có từ 2 quái"
     end)
     optionToggle(page, "bring", "Gom quái", "Kéo quái đang farm lại một chỗ")
@@ -3393,6 +3899,7 @@ do
     button(page, "Đổi server", "Chọn trong nhóm server ít người nhất", "Đổi", hopServer)
     button(page, "Vào lại server này", nil, "Vào lại", rejoinServer)
     optionToggle(page, "resume", "Tự chạy tiếp", "Đổi server xong tự mở lại script và chế độ cũ")
+    optionToggle(page, "rejoin", "Bị văng thì tự vào lại", "Mất kết nối 5 giây thì vào lại")
     section(page, "KHÁC")
     button(page, "Nhập code", "Thử hết danh sách, nhiều code đã hết hạn", "Nhập", Extra.redeemAll)
     button(page, "Đặt chỗ hồi sinh", "Đặt ở chỗ đang đứng nếu game cho", "Đặt", function()
@@ -3478,6 +3985,16 @@ do
         setStatus(count > 0 and "Đang bán " .. count .. " trái" or "Không đọc được danh sách trái")
         open()
     end)
+    local wish = dropdown(page, "Trái muốn canh", function()
+        local list = {}
+        for _, name in ipairs(Extra.fruits) do table.insert(list, { name, name }) end
+        return list
+    end, function() return options.snipeFruit end, function(name) options.snipeFruit = name end)
+    button(page, "Lấy danh sách trái", nil, "Lấy", function()
+        setStatus(#Extra.fruitNames() > 0 and "Chọn trái muốn canh" or "Không đọc được danh sách trái")
+        wish()
+    end)
+    optionToggle(page, "snipe", "Tự mua khi có trái đó", "Tốn Beli, mua xong tự tắt")
     buyButton(page, "Mua trái đã chọn", "Có thể thay trái đang dùng", "Mua", function() return pick end, function(name)
         local ok, reply = ask("PurchaseRawFruit", name, false)
         print("[BF] PurchaseRawFruit", name, ok, tostring(reply))
