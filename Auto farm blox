@@ -1,8 +1,8 @@
 --[[
-  Blox Fruits Auto Farm v14 - Delta X
+  Blox Fruits Auto Farm v15 - Delta X
   Target: Blox Fruits, GameId 994732206, PlaceVersion 479 (Sea 3).
 
-  Da chay trong game (30/12/2026): Auto Level (v7), menu + farm cua v9. Phan danh, gom, bay, CDK va cac tinh nang them o v10-v14 CHUA test trong game.
+  Da chay trong game (30/12/2026): Auto Level (v7), menu + farm cua v9. Phan danh, gom, bay, CDK va cac tinh nang them o v10-v15 CHUA test trong game.
 
   Lay tu code client da decompile (30/12/2026):
     - Quest       : require(ReplicatedStorage.Quests)[ten][so] = { LevelReq, Task = { [quai] = so luong } }
@@ -28,6 +28,8 @@
   Ban khoi phuc Black Hub (nguoi dung gui 31/12/2026; chi lay ten remote, vi tri, thu tu buoc, khong chep code):
     kieu gui don do dai 0, cho dat cua Yama / Tushita / Rainbow Haki / race V2 / Skull Guitar, hop gacha ZiolesGacha.
     Tag _ChestTagged va nut RaidSummon.Button.Main.ClickDetector trung voi v13.
+  Gii Hub (nguoi dung gui 31/12/2026): y tuong uu tien viec, Kill Aura, tu bat Ken / toc V3 / V4, ESP nguoi choi va dao, thanh keo.
+    Code game xac nhan: CommE "Ken" / "ActivateAbility", Awakening.RemoteFunction(true) khi RaceEnergy = 1.
   Code game ban 479 xac nhan: GuitarPuzzleProgress, gravestoneEvent, soulGuitarBuy (HauntedPuzzle, DialoguesList), TushitaProgress (QuestSea3),
     HornedMan, Alchemist, EliteHunter Progress, huong chieu = require(ReplicatedStorage.Mouse).Hit (MovesetClientRunner), Global.casFunc.
   Lay tu wiki (khong co trong code game, script doi chieu lai voi bang quest luc chay): bang MATERIALS, GODHUMAN.
@@ -39,7 +41,7 @@ if not game:IsLoaded() then game.Loaded:Wait() end
 
 ----------------------------------------------------------------- CONFIG
 local CONFIG = {
-    Version            = "v14",
+    Version            = "v15",
     ExpectedGameId     = 994732206,
     TestedPlaceVersion = 479,       -- khac ban nay thi chi canh bao
     LoaderUrl          = "https://raw.githubusercontent.com/kphile2-hue/auto-farm-claude/main/Auto%20farm%20blox",
@@ -224,10 +226,11 @@ local options = {                   -- luu vao file, doi trong menu
     espFruit = false, espChest = false, espBerry = false, espBoss = false, fullBright = false, noFog = false, no3d = false,
     waterWalk = false, infJump = false, walk = 0,
     mastery = "Blox Fruit", masteryAt = "Haunted Castle", finishAt = 30, skillHold = 0.1, skills = { Z = true, X = true, C = true },
+    aura = false, noclip = false, autoKen = false, raceV3 = false, raceV4 = false, espPlayer = false, espIsland = false,
     buyGuitar = false, snipe = false, snipeFruit = nil, rejoin = true,
 }
 local state = {
-    alive = true, mode = nil, mobNames = {}, homes = {}, npcPos = {}, polls = {},
+    alive = true, mode = nil, main = nil, events = {}, mobNames = {}, homes = {}, npcPos = {}, polls = {},
     targets = nil, targetText = "", goal = nil, lookDown = false, notice = nil, extra = nil,
     quest = nil, blacklist = {}, questFails = 0, questBusyUntil = 0, questTry = 0,
     accepted = nil, acceptedAt = 0, ownQuest = false, questEvent = nil, questBlind = false, lastAbandon = 0,
@@ -338,7 +341,9 @@ end
 local function saveSettings(resuming)
     if not writefile then return false end
     options.resumeAt = resuming and options.resume and os.time() or nil
-    options.resumeMode = resuming and state.mode or nil
+    options.resumeMode = resuming and state.main or nil
+    options.resumeEvents = resuming and next(state.events) and {} or nil
+    for key in pairs(options.resumeEvents and state.events or {}) do table.insert(options.resumeEvents, key) end
     options.team = LocalPlayer.Team and LocalPlayer.Team.Name or options.team
     local ok, err = pcall(function() writefile(CONFIG.SettingsFile, HttpService:JSONEncode(options)) end)
     if not ok then print("[BF] Khong luu duoc cai dat:", err) end
@@ -2018,7 +2023,7 @@ end
 
 ----------------------------------------------------------------- FARM LOOP
 local function restoreCollisionIfIdle()
-    if not state.goal and next(savedCollide) then restoreCollision() end
+    if not state.goal and not options.noclip and next(savedCollide) then restoreCollision() end
 end
 
 local function cakeSkill()
@@ -2100,8 +2105,13 @@ local function farmStep()
         state.strike = nil
         return
     end
+    Extra.schedule(root.Position)
     local mode = MODES[state.mode]
     if not mode then
+        if options.aura then
+            state.goal = nil
+            return Extra.aura(char, hum, root)
+        end
         state.strike = nil
         if state.goal then idle("Đang nghỉ") end
         return
@@ -2115,7 +2125,8 @@ local function farmStep()
     if MODES[state.mode] == mode then takePortal(root) end
 end
 
-local function setMode(key)
+-- Doi viec dang chay; viec chinh va cac viec chen ngang nguoi choi da bat thi giu nguyen
+function Extra.enter(key)
     state.mode, state.goal, state.targets, state.targetText = key, nil, nil, ""
     state.pack, state.anchor, state.resting = {}, nil, false
     state.quest, state.notice, state.extra, state.blacklist, state.polls = nil, nil, nil, {}, {}
@@ -2133,8 +2144,24 @@ local function setMode(key)
     setStatus(key and MODES[key].label .. "\nĐang bắt đầu..." or "Đã tắt")
 end
 
+-- key = nil: tat het
+local function setMode(key)
+    state.main = key
+    if not key then state.events = {} end
+    Extra.enter(key)
+end
+
 local function toggleMode(key)
-    if state.mode == key then return setMode(nil) end
+    if state.main == key then
+        state.main = nil
+        if state.mode == key then Extra.enter(nil) end
+        return
+    end
+    if state.events[key] then
+        state.events[key], state.scheduleAt = nil, nil
+        if state.mode == key then Extra.enter(state.main) end
+        return
+    end
     if not gameData.ready then return setStatus("Đang đọc dữ liệu game, đợi vài giây...") end
     local mode = MODES[key]
     if mode.sea and REDZ.sea and mode.sea ~= REDZ.sea then return setStatus(mode.label .. " chỉ có ở Sea " .. mode.sea) end
@@ -2147,7 +2174,11 @@ local function toggleMode(key)
     local here = not needs
     for _, name in ipairs(needs or {}) do here = here or findNpc(name) ~= nil end
     if not here then return setStatus(MODES[key].label .. " phải ở Sea 3") end
-    setMode(key)
+    if not mode.ready then return setMode(key) end
+    state.events[key], state.scheduleAt = true, nil
+    if not state.mode then return Extra.enter(key) end
+    local solo = state.main and MODES[state.main].solo
+    setStatus("Đã bật " .. mode.label .. "\n" .. (solo and "Đợi " .. MODES[state.main].label .. " xong mới làm" or "Khi nào có thì làm trước, xong quay lại việc chính"))
 end
 
 ----------------------------------------------------------------- EXTRA
@@ -2635,7 +2666,7 @@ MODES.island = { label = "Bay tới đảo", free = true, think = function(rootP
     end
     if not flyTo(rootPos, pos, "Bay tới " .. options.island) then return true end
     local name = options.island
-    setMode(nil)
+    Extra.done()
     setStatus("Đã tới " .. name)
     return true
 end }
@@ -2748,12 +2779,13 @@ function Extra.loadStock()
     return Extra.stock
 end
 
+-- Khong them code reset diem Stats vao day: KITT_RESET, SUB2GAMERROBOT_RESET1, Sub2UncleKizaru, ADMINHACKED
 local CODES = {
     "NOMOREHACK", "BANEXPLOIT", "WildDares", "BossBuild", "GetPranked", "EARN_FRUITS", "FIGHT4FRUIT", "NOEXPLOITER", "NOOB2ADMIN", "CODESLIDE",
-    "ADMINHACKED", "ADMINDARES", "fruitconcepts", "krazydares", "TRIPLEABUSE", "SEATROLLING", "24NOADMIN", "REWARDFUN", "Chandler", "NEWTROLL",
-    "KITT_RESET", "Sub2CaptainMaui", "kittgaming", "Sub2Fer999", "Enyu_is_Pro", "Magicbus", "JCWK", "Starcodeheo", "Bluxxy", "fudd10_v2",
-    "SUB2GAMERROBOT_EXP1", "Sub2NoobMaster123", "Sub2UncleKizaru", "Sub2Daigrock", "Axiore", "TantaiGaming", "StrawHatMaine", "Sub2OfficialNoobie",
-    "Fudd10", "Bignews", "TheGreatAce", "SECRET_ADMIN", "SUB2GAMERROBOT_RESET1",
+    "ADMINDARES", "fruitconcepts", "krazydares", "TRIPLEABUSE", "SEATROLLING", "24NOADMIN", "REWARDFUN", "Chandler", "NEWTROLL",
+    "Sub2CaptainMaui", "kittgaming", "Sub2Fer999", "Enyu_is_Pro", "Magicbus", "JCWK", "Starcodeheo", "Bluxxy", "fudd10_v2",
+    "SUB2GAMERROBOT_EXP1", "Sub2NoobMaster123", "Sub2Daigrock", "Axiore", "TantaiGaming", "StrawHatMaine", "Sub2OfficialNoobie",
+    "Fudd10", "Bignews", "TheGreatAce", "SECRET_ADMIN", 
     "EASTEREXP", "LIGHTNINGABUSE", "1LOSTADMIN", "ZIOLES", "1BILLION", "3BVISITS", "2DIEMAUAKSID", "BINZINCHAUBU49", "HOMELESS", "EDAZIMEFIN34",
 }
 function Extra.redeemAll()
@@ -2796,12 +2828,31 @@ local function espTargets()
         end
     end
     if options.espBoss then
-        local folder, bosses = resolvePath(CONFIG.EnemyFolderPath), Extra.bossNames()
+        local folder, bosses = resolvePath(CONFIG.EnemyFolderPath), Extra.bossNames()       -- espBoss
         for _, m in ipairs(folder and folder:GetChildren() or {}) do
             if table.find(bosses, m.Name) then
                 local hum, root = enemyParts(m)
                 if hum and hum.Health > 0 then add(root, m.Name, Color3.fromRGB(255, 110, 100)) end
             end
+        end
+    end
+    if options.espPlayer then
+        for _, p in ipairs(Players:GetPlayers()) do
+            local body = p ~= LocalPlayer and p.Character
+            local root, hum = body and body:FindFirstChild("HumanoidRootPart"), body and body:FindFirstChildOfClass("Humanoid")
+            if root and hum and hum.Health > 0 then
+                local data = p:FindFirstChild("Data")
+                local level = data and data:FindFirstChild("Level")
+                local same = p.Team ~= nil and p.Team == LocalPlayer.Team
+                add(root, p.Name .. " Lv." .. (level and level.Value or "?") .. " " .. math.floor(hum.Health / math.max(hum.MaxHealth, 1) * 100) .. "%",
+                    same and Color3.fromRGB(110, 180, 255) or Color3.fromRGB(255, 95, 95))
+            end
+        end
+    end
+    if options.espIsland then
+        local places = resolvePath({ "Workspace", "_WorldOrigin", "Locations" })
+        for _, place in ipairs(places and places:GetChildren() or {}) do
+            if place:IsA("BasePart") and place.Name ~= "Sea" then add(place, place.Name, Color3.fromRGB(120, 235, 235)) end
         end
     end
     return list
@@ -2813,7 +2864,7 @@ function Extra.clearEsp()
 end
 
 table.insert(Extra.background, function()
-    if not (options.espFruit or options.espChest or options.espBerry or options.espBoss) then
+    if not (options.espFruit or options.espChest or options.espBerry or options.espBoss or options.espPlayer or options.espIsland) then
         if esp.folder then Extra.clearEsp() end
         return
     end
@@ -3296,7 +3347,7 @@ MODES.guitar = { label = "Auto Skull Guitar", free = true, sea = 3, think = func
     saveSettings()
     local ok, reply = ask("soulGuitarBuy")
     print("[BF] soulGuitarBuy", ok, tostring(reply))
-    setMode(nil)
+    Extra.done()
     setStatus("Skull Guitar\n" .. plain(reply))
     return true
 end }
@@ -3344,9 +3395,129 @@ function Extra.reset()
 end
 Extra.cast = castSkills
 
+----------------------------------------------------------------- v15: viec chinh + viec chen ngang
+-- Viec chinh chay lien tuc. Viec trong EVENTS chi chen vao khi co that (boss ra, co chip...), xong thi quay lai viec chinh.
+-- Y tuong xep uu tien lay tu Gii Hub
+local EVENTS = { "raid", "law", "factory", "elite", "boss" }
+local EVENT_REST = 3            -- giay giu viec chen ngang sau khi het, tranh doi qua doi lai
+Extra.events = EVENTS
+
+-- Cac viec nay can dung thu tu rieng, khong cho chen ngang
+for _, key in ipairs({ "cdk", "tushita", "guitar", "rainbow", "island" }) do MODES[key].solo = true end
+
+local function pressedLately() return state.pressAt ~= nil and os.clock() - state.pressAt < 25 end
+
+local function buyInBackground(buy)
+    if options.buyChip and state.main and every("eventChipAt", 30) then task.spawn(pcall, buy) end
+end
+
+MODES.raid.ready = function(rootPos)
+    local timer = resolvePath({ "Players", LocalPlayer.Name, "PlayerGui", "Main", "TopHUDList", "RaidTimer" })
+    if state.raidSeen or hasTool("Special Microchip") or pressedLately() or timer and timer.Visible then return true end
+    if RAID[REDZ.sea] then buyInBackground(buyChip) end
+    return false
+end
+
+MODES.law.ready = function()
+    if namedBoss({ "Order" }) or hasTool("Microchip") or pressedLately() then return true end
+    buyInBackground(function() commF():InvokeServer("BlackbeardReward", "Microchip", "2") end)
+    return false
+end
+
+MODES.factory.ready = function() return namedBoss({ "Core" }) ~= nil end
+MODES.elite.ready = function() return not hasTool("God's Chalice") and findBoss(BOSS.elite) ~= nil end
+
+local bossCache = { at = -99, names = {} }
+MODES.boss.ready = function()
+    if options.boss ~= ALL_BOSSES then return namedBoss({ options.boss }) ~= nil end
+    if os.clock() - bossCache.at > 30 then bossCache = { at = os.clock(), names = Extra.bossNames() } end
+    return namedBoss(bossCache.names) ~= nil
+end
+
+function Extra.schedule(rootPos)
+    if state.casting or state.hopping then return end
+    local want, now = state.main, os.clock()
+    if next(state.events) and not (want and MODES[want].solo) then
+        if now < (state.scheduleAt or 0) then return end
+        state.scheduleAt = now + 0.5
+        local found, first
+        for _, key in ipairs(EVENTS) do
+            if state.events[key] then
+                first = first or key
+                if not found and MODES[key].ready(rootPos) then found = key end
+            end
+        end
+        if found then
+            state.eventAt = now
+        elseif state.main and state.events[state.mode] and now - (state.eventAt or -99) < EVENT_REST then
+            found = state.mode
+        end
+        want = found or want or first
+    end
+    if want ~= state.mode then
+        print("[BF] Chuyen viec:", tostring(state.mode), "->", tostring(want))
+        Extra.enter(want)
+    end
+end
+
+-- Viec chinh tu bao da xong (toi dao, che xong dan): cac viec chen ngang van bat
+function Extra.done()
+    state.main = nil
+    Extra.enter(nil)
+end
+
+----------------------------------------------------------------- kill aura, haki quan sat, toc V3 / V4
+function Extra.aura(char, hum, root)
+    local folder, pack = resolvePath(CONFIG.EnemyFolderPath), {}
+    for _, m in ipairs(folder and folder:GetChildren() or {}) do
+        local mobHum, mobRoot = enemyParts(m)
+        if mobHum and mobHum.Health > 0 then
+            local d = (mobRoot.Position - root.Position).Magnitude
+            if d <= CONFIG.FastRange then table.insert(pack, { model = m, hum = mobHum, root = mobRoot, dist = d }) end
+        end
+    end
+    table.sort(pack, function(a, b) return a.dist < b.dist end)
+    state.pack, state.anchor = pack, nil
+    local tool = #pack > 0 and equipWeapon(char, hum)
+    if not tool then
+        state.strike = nil
+        return setStatus("Kill Aura\n" .. (#pack == 0 and "Không có quái trong tầm" or "Không có vũ khí loại " .. options.weapon))
+    end
+    useBuso(char)
+    trackAttack(watchPack())
+    state.strike = { tool = tool, at = os.clock() }
+    setStatus("Kill Aura: " .. #pack .. " con\n" .. pack[1].model.Name)
+end
+
+table.insert(Extra.background, function()
+    local char, hum = getCharacter()
+    if not char or hum.Health <= 0 then return end
+    if options.autoKen and state.mode ~= "ken" and char:HasTag("Ken") and (LocalPlayer:GetAttribute("KenDodgesLeft") or 1) > 0 and every("kenAuto", 4) then
+        local active = false
+        pcall(function() active = Replicated.Events.IsObservationActive:Invoke() end)
+        if not active then
+            pcall(function()
+                useGameIdentity()
+                require(Replicated.Global).OM:setActive(true)
+            end)
+            Replicated.Remotes.CommE:FireServer("Ken", true)
+        end
+    end
+    if options.raceV3 and state.strike and every("raceV3At", 30) then Replicated.Remotes.CommE:FireServer("ActivateAbility") end
+    if options.raceV4 and state.strike then
+        local energy, changed = char:FindFirstChild("RaceEnergy"), char:FindFirstChild("RaceTransformed")
+        local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
+        local tool = char:FindFirstChild("Awakening") or backpack and backpack:FindFirstChild("Awakening")
+        local remote = tool and tool:FindFirstChild("RemoteFunction")
+        if remote and energy and energy.Value >= 1 and changed and not changed.Value and every("raceV4At", 5) then
+            print("[BF] Bat toc V4:", askRemote(remote, true))
+        end
+    end
+end)
+
 function Extra.stop()
     aimAt(nil)
-    for _, key in ipairs({ "fullBright", "noFog", "waterWalk", "no3d" }) do options[key] = false end
+    for _, key in ipairs({ "fullBright", "noFog", "waterWalk", "no3d", "noclip", "aura" }) do options[key] = false end
     pcall(Extra.applyView)
     Extra.clearEsp()
 end
@@ -3436,7 +3607,7 @@ connect(RunService.Heartbeat, function()
 end)
 
 connect(RunService.Stepped, function()
-    if not state.goal then
+    if not state.goal and not options.noclip then
         -- khong co diem bay toi thi tra va cham, tranh roi xuyen san
         if next(savedCollide) then restoreCollision() end
         return
@@ -3651,7 +3822,7 @@ local function toggle(page, title, note, get, set)
 end
 
 local function modeToggle(page, key, note)
-    toggle(page, MODES[key].label, note, function() return state.mode == key end, function() toggleMode(key) end)
+    toggle(page, MODES[key].label, note, function() return state.main == key or state.events[key] == true end, function() toggleMode(key) end)
 end
 
 local function optionToggle(page, key, title, note, after)
@@ -3671,18 +3842,41 @@ local function button(page, title, note, text, fn)
     return sub
 end
 
-local function stepper(page, title, get, change)
-    local r = row(page, "Frame", title, nil, 120)
-    local value = label(r, "", 0, 0, { 0, 44 }, 36, { Position = UDim2.new(1, -86, 0, 0), TextXAlignment = Enum.TextXAlignment.Center, Font = BOLD, TextSize = 12 })
-    for _, side_ in ipairs({ { "–", -116, -1 }, { "+", -40, 1 } }) do
-        local b = make("TextButton", { Text = side_[1], Name = title .. side_[1], Font = BOLD, TextSize = 15, BackgroundColor3 = C.hover, Position = UDim2.new(1, side_[2], 0.5, -13), Size = UDim2.fromOffset(28, 26) }, r)
-        round(b, 7)
-        onTap(b, function()
-            change(side_[3])
-            saveSettings()
-        end)
+-- Thanh keo; cam vao dau thi so nhay toi do. show() la chu hien ben phai
+local function slider(page, title, range, get, show, set)
+    local r = row(page, "Frame", title, nil, 90)
+    r.Size = UDim2.new(1, -8, 0, 50)
+    local value = label(r, "", 0, 0, { 0, 80 }, 36, { Position = UDim2.new(1, -92, 0, 0), TextXAlignment = Enum.TextXAlignment.Right, Font = BOLD, TextSize = 12, TextColor3 = C.accent })
+    local bar = make("Frame", { Name = "Bar", BackgroundColor3 = C.off, Position = UDim2.new(0, 12, 0, 35), Size = UDim2.new(1, -24, 0, 6) }, r)
+    round(bar, 3)
+    local fill = make("Frame", { Name = "Fill", BackgroundColor3 = C.accent, Size = UDim2.new(0, 0, 1, 0) }, bar)
+    round(fill, 3)
+    local hit = make("TextButton", { Name = title .. " slider", BackgroundTransparency = 1, Position = UDim2.new(0, 0, 0, 24), Size = UDim2.new(1, 0, 0, 26) }, r)
+    local function render()
+        value.Text = show()
+        fill.Size = UDim2.new((math.clamp(get(), range[1], range[2]) - range[1]) / (range[2] - range[1]), 0, 1, 0)
     end
-    table.insert(ui.watchers, function() value.Text = get() end)
+    local function from(x)
+        local ratio = math.clamp((x - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X, 1), 0, 1)
+        set(range[1] + math.floor((range[2] - range[1]) * ratio / range[3] + 0.5) * range[3])
+        render()
+    end
+    local dragging = false
+    local function pressing(input) return input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 end
+    connect(hit.InputBegan, function(input)
+        if not pressing(input) then return end
+        dragging, page.ScrollingEnabled = true, false       -- dang keo thi trang dung cuon
+        from(input.Position.X)
+    end)
+    connect(UserInput.InputChanged, function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then from(input.Position.X) end
+    end)
+    connect(UserInput.InputEnded, function(input)
+        if not (dragging and pressing(input)) then return end
+        dragging, page.ScrollingEnabled = false, true
+        saveSettings()
+    end)
+    table.insert(ui.watchers, render)
 end
 
 -- Danh sach xo xuong ngay duoi dong; items() tra ve { { chu, gia tri }, ... }
@@ -3806,9 +4000,8 @@ do
         again()
     end)
     modeToggle(page, "mastery", "Trái, súng: đánh yếu rồi kết liễu bằng chiêu")
-    stepper(page, "Kết liễu khi còn", function() return options.finishAt .. "%" end, function(d)
-        options.finishAt = math.clamp(options.finishAt + d * 5, 10, 60)
-    end)
+    slider(page, "Kết liễu khi máu còn", { 10, 60, 5 }, function() return options.finishAt end, function() return options.finishAt .. "%" end,
+        function(v) options.finishAt = v end)
     for _, key in ipairs({ "Z", "X", "C", "V", "F" }) do
         toggle(page, "Dùng chiêu " .. key, nil, function() return options.skills[key] end, function()
             options.skills[key] = not options.skills[key]
@@ -3824,7 +4017,7 @@ do
     optionToggle(page, "hopBoss", "Đổi server tìm rip_indra", "Tìm server có sẵn boss, khỏi tự gọi")
     modeToggle(page, "dough", "Tự farm 10 Cocoa, kiếm chén, gọi rồi đánh")
     section(page, "GOD'S CHALICE")
-    modeToggle(page, "elite", "Đánh Elite tới khi ra God's Chalice")
+    modeToggle(page, "elite", "Bật kèm được, tới khi ra God's Chalice")
     optionToggle(page, "hopElite", "Hết Elite thì đổi server", "Có chén trong túi thì không tự đổi")
     section(page, "GODHUMAN")
     modeToggle(page, "godhuman", "Tự xem còn thiếu gì rồi farm vật liệu đó")
@@ -3881,16 +4074,19 @@ do
         local picked = HIT_STYLES[options.hitStyles14[(state.weaponNow or options.weapon)]]
         style.Text = state.tune and "Đang dò: " .. hitStyle().name or picked and "Đang dùng: " .. picked.name or "Tự dò khi có từ 2 quái"
     end)
+    optionToggle(page, "aura", "Kill Aura", "Không bật chế độ nào thì đứng đâu đánh đó")
     optionToggle(page, "bring", "Gom quái", "Kéo quái đang farm lại một chỗ")
     optionToggle(page, "buso", "Tự bật Buso")
     section(page, "DI CHUYỂN")
     optionToggle(page, "portal", "Dùng cổng dịch chuyển", "Đi xa thì qua cổng của game cho nhanh")
-    stepper(page, "Tốc độ bay", function() return tostring(options.speed) end, function(d)
-        options.speed = math.clamp(options.speed + d * 25, 50, 350)
-    end)
-    stepper(page, "Chỉnh độ cao", function() return (options.lift > 0 and "+" or "") .. options.lift end, function(d)
-        options.lift = math.clamp(options.lift + d, -15, 30)
-    end)
+    slider(page, "Tốc độ bay", { 50, 350, 10 }, function() return options.speed end, function() return tostring(options.speed) end,
+        function(v) options.speed = v end)
+    slider(page, "Chỉnh độ cao", { -15, 30, 1 }, function() return options.lift end, function() return (options.lift > 0 and "+" or "") .. options.lift end,
+        function(v) options.lift = v end)
+    section(page, "HAKI, TỘC")
+    optionToggle(page, "autoKen", "Tự bật Haki Quan Sát", "Còn lượt né là bật")
+    optionToggle(page, "raceV3", "Tự dùng tộc V3", "30 giây một lần khi đang đánh")
+    optionToggle(page, "raceV4", "Tự dùng tộc V4", "Đầy năng lượng là biến hình khi đang đánh")
 end
 
 do
@@ -3943,14 +4139,14 @@ do
     section(page, "BOSS")
     dropdown(page, "Boss", names(Extra.bossNames), function() return options.boss end, function(name)
         options.boss = name
-        if state.mode == "boss" then setMode("boss") end
+        if state.mode == "boss" then Extra.enter("boss") end
     end)
-    modeToggle(page, "boss", "Có quest boss thì tự nhận")
+    modeToggle(page, "boss", "Bật kèm việc khác được, boss ra là đánh trước")
     modeToggle(page, "reaper", "Farm Bones, đổi Hallow Essence, gọi rồi đánh")
     modeToggle(page, "tyrant", "Farm đủ 4 mắt, đập hũ gọi boss. Sea 3")
     section(page, "SỰ KIỆN")
     modeToggle(page, "castle", "Castle on the Sea, Sea 3")
-    modeToggle(page, "factory", "Đập lõi Factory, Sea 2")
+    modeToggle(page, "factory", "Sea 2, bật kèm việc khác được")
     section(page, "NHẶT ĐỒ")
     modeToggle(page, "chest", "Có God's Chalice hay Fist of Darkness thì dừng")
     modeToggle(page, "berry", "Bay tới từng bụi berry")
@@ -3967,11 +4163,11 @@ do
         options.chip = name
         state.polls.chip = nil
     end)
-    modeToggle(page, "raid", "Mua chip, mở raid, đánh hết 5 đảo")
+    modeToggle(page, "raid", "Đánh hết 5 đảo, bật kèm việc khác được")
     optionToggle(page, "buyChip", "Tự mua chip", "Tốn tiền, tắt nếu muốn tự kiếm chip")
     optionToggle(page, "autoAwaken", "Xong raid tự thức tỉnh", "Tốn fragment")
     section(page, "LAW")
-    modeToggle(page, "law", "Đánh Order, Sea 2. Microchip 1.000 fragment")
+    modeToggle(page, "law", "Sea 2, bật kèm được. Microchip 1.000 F")
 end
 
 do
@@ -4045,11 +4241,9 @@ do
         button(page, name, nil, "Qua", function() travelSea(i) end)
     end
     section(page, "NHÂN VẬT")
-    stepper(page, "Tốc độ chạy", function() return options.walk > 0 and tostring(options.walk) or "Tắt" end, function(d)
-        local value = options.walk + d * 10
-        if options.walk == 0 and d > 0 then value = 30 end
-        options.walk = value < 30 and 0 or math.min(value, 200)
-    end)
+    slider(page, "Tốc độ chạy", { 10, 200, 10 }, function() return options.walk end, function() return options.walk > 0 and tostring(options.walk) or "Tắt" end,
+        function(v) options.walk = v < 20 and 0 or v end)
+    optionToggle(page, "noclip", "Đi xuyên tường")
     optionToggle(page, "infJump", "Nhảy vô hạn")
     optionToggle(page, "waterWalk", "Đi trên nước", nil, Extra.applyView)
 end
@@ -4061,6 +4255,8 @@ do
     optionToggle(page, "espChest", "Rương")
     optionToggle(page, "espBerry", "Berry")
     optionToggle(page, "espBoss", "Boss")
+    optionToggle(page, "espPlayer", "Người chơi")
+    optionToggle(page, "espIsland", "Đảo")
     section(page, "HÌNH ẢNH")
     optionToggle(page, "fullBright", "Sáng rõ", nil, Extra.applyView)
     optionToggle(page, "noFog", "Bỏ sương mù", nil, Extra.applyView)
@@ -4185,11 +4381,17 @@ task.spawn(function()
     setStatus((gameData.quests and gameData.guide and "Sẵn sàng" or "Thiếu dữ liệu game")
         .. "\nQuest " .. mark_(gameData.quests) .. "  •  NPC " .. mark_(gameData.guide)
         .. "  •  Đánh " .. mark_(gameData.combat) .. "  •  Đánh nhanh " .. mark_(gameData.sendHits))
-    if resumeMode and MODES[resumeMode] then
+    local resumeEvents = resumeMode and type(options.resumeEvents) == "table" and options.resumeEvents or {}
+    if resumeMode and (MODES[resumeMode] or #resumeEvents > 0) then
         local deadline = os.clock() + 60
         while state.alive and not getCharacter() and os.clock() < deadline do task.wait(1) end
         task.wait(3)
-        if state.alive and not state.mode then toggleMode(resumeMode) end
+        if state.alive and not state.mode then
+            if MODES[resumeMode] then toggleMode(resumeMode) end
+            for _, key in ipairs(resumeEvents) do
+                if MODES[key] and MODES[key].ready then toggleMode(key) end
+            end
+        end
     end
 end)
 end
