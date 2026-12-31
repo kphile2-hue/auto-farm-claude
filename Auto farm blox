@@ -1,8 +1,8 @@
 --[[
-  Blox Fruits Auto Farm v15 - Delta X
+  Blox Fruits Auto Farm v16 - Delta X
   Target: Blox Fruits, GameId 994732206, PlaceVersion 479 (Sea 3).
 
-  Da chay trong game (30/12/2026): Auto Level (v7), menu + farm cua v9. Phan danh, gom, bay, CDK va cac tinh nang them o v10-v15 CHUA test trong game.
+  Da chay trong game (30/12/2026): Auto Level (v7), menu + farm cua v9. Phan danh, gom, bay, CDK va cac tinh nang them o v10-v16 CHUA test trong game.
 
   Lay tu code client da decompile (30/12/2026):
     - Quest       : require(ReplicatedStorage.Quests)[ten][so] = { LevelReq, Task = { [quai] = so luong } }
@@ -34,14 +34,27 @@
     HornedMan, Alchemist, EliteHunter Progress, huong chieu = require(ReplicatedStorage.Mouse).Hit (MovesetClientRunner), Global.casFunc.
   Lay tu wiki (khong co trong code game, script doi chieu lai voi bang quest luc chay): bang MATERIALS, GODHUMAN.
   Gia dinh, can xem lai trong game: ten boss trong BOSS, ten tool "God's Chalice" / "Sweet Chalice", khu "Castle on the Sea".
+  CombatUtil:CanCharacterMeleeAoe: may nguoi choi chi ghi 1 quai moi don, dang bien Buddha thi 10. Server co chan giong vay khong thi chua biet,
+    nut "Thử đánh lan" (tab Server) do truc tiep: moi kieu gui dung 1 don roi dem so con mat mau.
   Chay lai script se tu don ban cu.
 ]]
 
 if not game:IsLoaded() then game.Loaded:Wait() end
 
+local LOG = {}                      -- 60 dong [BF] cuoi, cho vao bao cao
+local print = (function(raw)
+    return function(...)
+        local parts = table.pack(...)
+        for i = 1, parts.n do parts[i] = tostring(parts[i]) end
+        table.insert(LOG, table.concat(parts, " "))
+        if #LOG > 60 then table.remove(LOG, 1) end
+        raw(...)
+    end
+end)(print)
+
 ----------------------------------------------------------------- CONFIG
 local CONFIG = {
-    Version            = "v15",
+    Version            = "v16",
     ExpectedGameId     = 994732206,
     TestedPlaceVersion = 479,       -- khac ban nay thi chi canh bao
     LoaderUrl          = "https://raw.githubusercontent.com/kphile2-hue/auto-farm-claude/main/Auto%20farm%20blox",
@@ -60,7 +73,7 @@ local CONFIG = {
     HeightDrops    = { 0, 1.5, 3 },
     MinHeight      = 1.5,
     FastHeights    = { 15, 11, 8, 15, 11, 8 }, -- dung tren dau quai; thu het hai vong ma khong trung moi ha xuong danh kieu thuong
-    TuneTime       = 2.5,           -- giay do moi kieu gui don
+    TuneTime       = 2,           -- giay do moi kieu gui don
     TuneSettle     = 0.5,           -- giay dau cua moi kieu khong tinh, vi con mau mat tre cua kieu truoc
     MaxTargets     = 10,            -- so quai toi da moi nhip
     MaxRemotes     = 120,           -- so lenh gui toi da moi giay
@@ -102,8 +115,11 @@ local HIT_STYLES = {
     { name = "Mỗi con 1 phát", kind = "hits", length = 1e-7 },
     { name = "Mỗi con 1 đòn",  kind = "attacks", length = 1e-7 },
     { name = "Xoay vòng",   kind = "turn", length = 0.4 },
-    { name = "Cả bầy 0 giây", kind = "turn", length = 0, once = true },     -- cach Black Hub gui: 1 don, con dau lam chinh, ca bay kem theo
+    { name = "Cả bầy 0 giây", kind = "turn", length = 0, once = true },     -- cach ghi giong code game, thoi luong 0
+    { name = "Nhiều phần",  kind = "parts" },                               -- redz hub: moi con ghi nhieu bo phan
+    { name = "Nhiều phần 0 giây", kind = "parts", length = 0 },             -- Black Hub: nhu tren, thoi luong 0
 }
+local BODY_PARTS = { "Head", "UpperTorso", "HumanoidRootPart", "LowerTorso" }
 local SAFE_STYLE = 4                -- kieu da trung trong game, dung khi chua do
 
 -- Nguon: script CDK cu tren Scribd
@@ -220,7 +236,7 @@ local options = {                   -- luu vao file, doi trong menu
     weapon = "Melee", mob = nil, material = "Conjured Cocoa", speed = 250, lift = 0,
     takeQuest = true, bring = true, fast = true, buso = true, attackSpeed = "Nhanh",
     buyGodhuman = true, autoSea = false, hopBoss = false, hopElite = false, portal = true, resume = true,
-    tweenFruit = false, autoStore = false, autoGacha = false, gacha = nil, visited = {}, hitStyles14 = {},
+    tweenFruit = false, autoStore = false, autoGacha = false, gacha = nil, visited = {}, hitStyles16 = {},
     boss = "Tất cả boss", hopEmpty = false, chip = "Flame", buyChip = true, autoAwaken = false, island = nil,
     tradeBones = false, legendSword = false, hakiColor = false, autoStats = false, stats = {},
     espFruit = false, espChest = false, espBerry = false, espBoss = false, fullBright = false, noFog = false, no3d = false,
@@ -240,7 +256,7 @@ local state = {
     attack = { step = 1, spent = 0, lastCall = 0, confirmed = false },
     fruitSkip = {}, storeSkip = {}, fruitText = "", hopping = false,
     skip = {}, tune = nil, tuneText = nil, sent = 0, lost = 0, portalRest = {}, padAt = {}, eliteWait = nil,
-    learned = {}, hurt = setmetatable({}, { __mode = "k" }), turn = 0, strike = nil, holdTool = nil, flyPos = nil,
+    learned = {}, probing = nil, hurt = setmetatable({}, { __mode = "k" }), turn = 0, strike = nil, holdTool = nil, flyPos = nil,
 }
 local connections, savedCollide, mobCollide = {}, {}, setmetatable({}, { __mode = "k" })
 local setStatus
@@ -285,6 +301,14 @@ end
 local function useGameIdentity()
     local set = setthreadidentity or setidentity
     if set then pcall(set, 2) end
+end
+
+-- Ha quyen trong luong rieng, de luong goi con ve duoc menu
+local function withGameIdentity(fn)
+    task.spawn(function()
+        useGameIdentity()
+        pcall(fn)
+    end)
 end
 
 local function netRemote(name)
@@ -496,7 +520,7 @@ local function pickQuest(level, accept)
         if type(group) == "table" then
             for number, info in next, group do
                 local q = makeQuest(name, number, info)
-                if q and q.level <= level and not state.blacklist[q.label] and accept(q)
+                if q and q.level <= level and (state.blacklist[q.label] or 0) < os.clock() and accept(q)
                     and not (state.submarine.status == "no" and isSubmerged(q)) and findNpc(name)
                     and (not best or q.level > best.level or (q.level == best.level and q.label < best.label)) then
                     best = q
@@ -579,9 +603,10 @@ local function setTargets(names)
     state.patrol = { site = 1, index = 1, since = 0 }
 end
 
-local function rejectQuest(q, reason)
+-- rest: bao nhieu giay nua moi thu lai
+local function rejectQuest(q, reason, rest)
     state.questFails, state.quest = 0, nil
-    state.blacklist[q.label] = true
+    state.blacklist[q.label] = os.clock() + rest
     print("[BF] Bo qua quest", q.label, reason)
 end
 
@@ -607,7 +632,7 @@ local function takeSubmarine(q, rootPos)
     end
     if sub.status == "no" or sub.tries >= 3 then
         sub.status = "no"
-        rejectQuest(q, "chua di duoc tau ngam (chua ha boss Tiki?)")
+        rejectQuest(q, "chua di duoc tau ngam (chua ha boss Tiki?)", 600)
         return true
     end
     if now < sub.busyUntil then
@@ -650,12 +675,12 @@ local function acceptQuest(q)
             end
             state.accepted, state.acceptedAt, state.questFails, state.ownQuest = q.label, os.clock(), 0, true
         elseif ok and code == 2 then
-            rejectQuest(q, "quest da lam xong roi")
+            rejectQuest(q, "quest da lam xong roi", math.huge)
         elseif ok and type(code) == "number" and code > 3 then
-            rejectQuest(q, "can level " .. code)
+            rejectQuest(q, "can level " .. code, 300)
         else
             state.questFails = state.questFails + 1
-            if state.questFails >= CONFIG.QuestMaxFails then rejectQuest(q, "nhan quest loi: " .. tostring(code)) end
+            if state.questFails >= CONFIG.QuestMaxFails then rejectQuest(q, "nhan quest loi: " .. tostring(code), 60) end
             task.wait(1)
         end
         state.questBusyUntil = 0
@@ -903,13 +928,14 @@ local function hitPart(model)
 end
 
 local function hitStyle()
-    local index = state.tune and state.tune.index or options.hitStyles14[(state.weaponNow or options.weapon)]
+    local index = state.probing or state.tune and state.tune.order[state.tune.index] or options.hitStyles16[(state.weaponNow or options.weapon)]
     return HIT_STYLES[index] or HIT_STYLES[SAFE_STYLE]
 end
 
--- Do lan luot tung kieu gui don khi co tu 2 quai trong tam; kieu nao mat mau nhieu nhat thi luu lai
+-- Do hai vong (xuoi roi nguoc, de quai chet dan khong lam lech) khi co tu 2 quai trong tam; hon kieu an toan tren 15% moi doi
 local function tuneHits()
-    if options.hitStyles14[(state.weaponNow or options.weapon)] or not state.attack.confirmed then return end
+    local weapon = state.weaponNow or options.weapon
+    if state.probing or options.hitStyles16[weapon] or not state.attack.confirmed then return end
     local now = os.clock()
     local tune = state.tune
     if (state.inRange or 0) < 2 then
@@ -917,7 +943,8 @@ local function tuneHits()
         return
     end
     if not tune then
-        tune = { index = 1, spent = 0, damage = 0, scores = {} }
+        tune = { index = 1, spent = 0, damage = 0, scores = {}, order = {} }
+        for i = 1, #HIT_STYLES do tune.order[i], tune.order[#HIT_STYLES * 2 + 1 - i], tune.scores[i] = i, i, 0 end
         state.tune = tune
     end
     if tune.last then
@@ -926,15 +953,17 @@ local function tuneHits()
     end
     tune.last = now
     if tune.spent < CONFIG.TuneTime then return end
-    tune.scores[tune.index] = tune.damage / (tune.spent - CONFIG.TuneSettle)
+    local style = tune.order[tune.index]
+    tune.scores[style] = tune.scores[style] + tune.damage / (tune.spent - CONFIG.TuneSettle) / 2
     tune.index, tune.spent, tune.damage = tune.index + 1, 0, 0
-    if tune.index <= #HIT_STYLES then return end
-    local best, lines = SAFE_STYLE, {}
-    for i, style in ipairs(HIT_STYLES) do
+    if tune.index <= #tune.order then return end
+    local best, lines = 1, {}
+    for i, s in ipairs(HIT_STYLES) do
         if tune.scores[i] > tune.scores[best] then best = i end
-        table.insert(lines, style.name .. " " .. math.floor(tune.scores[i]))
+        table.insert(lines, s.name .. " " .. math.floor(tune.scores[i]))
     end
-    options.hitStyles14[(state.weaponNow or options.weapon)], state.tune = best, nil
+    if tune.scores[best] <= tune.scores[SAFE_STYLE] * 1.15 then best = SAFE_STYLE end
+    options.hitStyles16[weapon], options.hitVersion, state.tune = best, game.PlaceVersion, nil
     state.tuneText = table.concat(lines, " | ")
     print("[BF] Do kieu danh (mau mat moi giay):", state.tuneText, "-> dung", HIT_STYLES[best].name)
     saveSettings()
@@ -968,7 +997,17 @@ local ATTACKS = {
             gameData.sendHits(part, others)
         end
         state.turn = state.turn % #hits + 1
-        if style.kind == "whole" then
+        if style.kind == "parts" then
+            local list = {}
+            for _, h in ipairs(hits) do
+                for _, name in ipairs(BODY_PARTS) do
+                    local part = h[1]:FindFirstChild(name)
+                    if part then table.insert(list, { h[1], part }) end
+                end
+            end
+            register()
+            hit(hits[state.turn][2], #list > 0 and list or hits)
+        elseif style.kind == "whole" then
             register()
             hit(hits[state.turn][2], hits)
         elseif style.kind == "hits" then
@@ -980,7 +1019,7 @@ local ATTACKS = {
                 hit(h[2], {})
             end
         else
-            for _ = 1, style.once and 1 or attackSpeed().burst do
+            for _ = 1, (style.once or state.probing) and 1 or attackSpeed().burst do
                 state.turn = state.turn % #hits + 1
                 local others = {}
                 for n, h in ipairs(hits) do
@@ -1094,7 +1133,12 @@ end
 local function restoreMobs()
     for part in pairs(mobCollide) do
         if part.Parent then
-            if part:IsA("Humanoid") then part.PlatformStand = false else part.CanCollide = true end
+            if part:IsA("Humanoid") then
+                part.PlatformStand = false
+                if type(mobCollide[part]) == "number" then part.WalkSpeed = mobCollide[part] end
+            else
+                part.CanCollide = true
+            end
         end
         mobCollide[part] = nil
     end
@@ -2035,7 +2079,10 @@ local function cakeSkill()
 end
 
 local function fight(char, hum, root)
-    if state.casting and state.goal then return end         -- dang bam chieu thi giu nguyen vu khi va cho dung
+    if state.casting and state.goal or state.probing and state.goal and #state.pack > 0 and state.pack[1].hum.Health > 0 then
+        if state.probing then setStatus("Đang thử đánh lan " .. state.probing .. "/" .. #HIT_STYLES .. "\n" .. (HIT_STYLES[state.probing] or HIT_STYLES[1]).name) end
+        return
+    end         -- dang bam chieu thi giu nguyen vu khi va cho dung
     if state.holdTool and not equipWeapon(char, hum) then return idle("Đang lấy " .. state.holdTool) end
     local tool = equipWeapon(char, hum)
     if not tool then return idle("Không có vũ khí loại " .. (state.weaponNow or options.weapon)) end
@@ -2076,7 +2123,7 @@ local function fight(char, hum, root)
     local dist = (root.Position - target.root.Position).Magnitude
     if dist <= (far and CONFIG.FastRange or attackHeight() + 6) then
         state.strike = { tool = tool, at = os.clock() }
-        trackAttack(dropped)
+        if not state.probing then trackAttack(dropped) end
         if step.kind == "fast" then tuneHits() end
     end
     local count = ""
@@ -2089,7 +2136,8 @@ local function fight(char, hum, root)
         count = "  •  " .. hurting .. "/" .. #state.pack .. " con"
     end
     local info = state.notice or state.extra or (state.quest and state.quest.label) or ""
-    if state.tune then info = "Đang dò kiểu đánh " .. state.tune.index .. "/" .. #HIT_STYLES .. ": " .. hitStyle().name end
+    if state.tune then info = "Đang dò kiểu đánh " .. state.tune.index .. "/" .. #state.tune.order .. ": " .. hitStyle().name end
+    if os.clock() < (Extra.probeUntil or 0) then info = Extra.probeBest end
     setStatus(target.model.Name .. " x" .. #state.pack .. (state.attack.confirmed and "  •  trúng: " or "  •  đang thử: ")
         .. step.kind .. " " .. attackHeight() .. count .. "\n" .. info)
 end
@@ -2097,15 +2145,21 @@ end
 local function farmStep()
     local char, hum, root = getCharacter()
     if not char then
-        state.goal = nil
+        state.goal, state.strike = nil, nil
+        local t = state.bossTrack
+        if t and not t.dead then t.dead, t.deaths = true, t.deaths + 1 end
         return
     end
     gachaStep()
-    if storeFruit(char, hum) or fetchFruit(root) then
+    Extra.schedule(root.Position)      -- truoc khi nhat trai: raid, boss phai duoc xet truoc
+    if storeFruit(char, hum) then
         state.strike = nil
         return
     end
-    Extra.schedule(root.Position)
+    if Extra.mayFetch() and fetchFruit(root) then
+        state.strike = nil
+        return takePortal(root)
+    end
     local mode = MODES[state.mode]
     if not mode then
         if options.aura then
@@ -2331,15 +2385,22 @@ function Extra.bossNames()
 end
 
 MODES.boss = { label = "Săn boss", think = function(rootPos)
-    local wanted = options.boss == ALL_BOSSES and Extra.bossNames() or { options.boss }
-    local model = namedBoss(wanted)
-    if not model then return waitOrHop(options.boss == ALL_BOSSES and "Server này chưa có boss nào" or options.boss .. " chưa ra") end
+    local model = namedBoss(Extra.wantedBosses())
+    if not model then
+        local resting = options.boss ~= ALL_BOSSES and (Extra.bossSkip[options.boss] or 0) > os.clock()
+        if resting then return idle(options.boss .. " đang bỏ qua\nVừa kẹt, 5 phút sau thử lại") end
+        return waitOrHop(options.boss == ALL_BOSSES and "Server này chưa có boss nào" or options.boss .. " chưa ra")
+    end
     if options.takeQuest then
         local busy = handleQuest(rootPos, function()
             return pickQuest(playerLevel() or 0, function(q) return q.boss and table.find(q.mobs, model.Name) ~= nil end)
         end)
-        if busy then return true end
+        if busy then
+            Extra.bossStuck(model, rootPos, true)
+            return true
+        end
     end
+    if Extra.bossStuck(model, rootPos, false) then return idle("Bỏ qua " .. model.Name .. " 5 phút") end
     return hunt(rootPos, { model.Name }) == "move"
 end }
 
@@ -2596,10 +2657,7 @@ MODES.ken = { label = "Farm Observation", free = true, think = function(rootPos)
         local active = false
         pcall(function() active = Replicated.Events.IsObservationActive:Invoke() end)
         if not active then
-            pcall(function()
-                useGameIdentity()
-                require(Replicated.Global).OM:setActive(true)
-            end)
+            withGameIdentity(function() require(Replicated.Global).OM:setActive(true) end)
             Replicated.Remotes.CommE:FireServer("Ken", true)
         end
     end
@@ -3000,11 +3058,12 @@ local PRESS = {
 local function castSkills(keys, where)
     if state.casting then return end
     state.casting = true
-    local way = state.castWay or 1
+    state.castId = (state.castId or 0) + 1
+    local way, id = state.castWay or 1, state.castId       -- doi che do giua chung thi luot nay het quyen
     task.spawn(function()
         for _, key in ipairs(keys) do
             local pos = where()
-            if not (pos and state.alive and state.mode) then break end
+            if not (pos and state.alive and state.mode and state.castId == id) then break end
             aimAt(pos)
             local ok, err = pcall(PRESS[way], key, true)
             task.wait(options.skillHold)
@@ -3015,6 +3074,7 @@ local function castSkills(keys, where)
             end
             task.wait(0.25)
         end
+        if state.castId ~= id then return end
         aimAt(nil)
         state.casting = false
     end)
@@ -3391,7 +3451,8 @@ end)
 
 function Extra.reset()
     if AIM.at then aimAt(nil) end
-    for _, key in ipairs({ "weaponNow", "finisher", "finishAt", "finishing", "casting", "pin", "wait", "swampGo", "guitarAt", "guitarText", "torchFar" }) do state[key] = nil end
+    state.castId = (state.castId or 0) + 1
+    for _, key in ipairs({ "weaponNow", "finisher", "finishAt", "finishing", "casting", "pin", "wait", "swampGo", "guitarAt", "guitarText", "torchFar", "bossTrack" }) do state[key] = nil end
 end
 Extra.cast = castSkills
 
@@ -3429,9 +3490,11 @@ MODES.elite.ready = function() return not hasTool("God's Chalice") and findBoss(
 
 local bossCache = { at = -99, names = {} }
 MODES.boss.ready = function()
-    if options.boss ~= ALL_BOSSES then return namedBoss({ options.boss }) ~= nil end
-    if os.clock() - bossCache.at > 30 then bossCache = { at = os.clock(), names = Extra.bossNames() } end
+    if os.clock() - bossCache.at > 5 then bossCache = { at = os.clock(), names = Extra.wantedBosses() } end
     return namedBoss(bossCache.names) ~= nil
+end
+function Extra.bossChanged()
+    bossCache.at, Extra.bossSkip, state.bossTrack = -99, {}, nil
 end
 
 function Extra.schedule(rootPos)
@@ -3484,7 +3547,8 @@ function Extra.aura(char, hum, root)
         return setStatus("Kill Aura\n" .. (#pack == 0 and "Không có quái trong tầm" or "Không có vũ khí loại " .. options.weapon))
     end
     useBuso(char)
-    trackAttack(watchPack())
+    if not state.probing then trackAttack(watchPack()) end
+    if attackStep().kind == "fast" then tuneHits() end
     state.strike = { tool = tool, at = os.clock() }
     setStatus("Kill Aura: " .. #pack .. " con\n" .. pack[1].model.Name)
 end
@@ -3496,10 +3560,7 @@ table.insert(Extra.background, function()
         local active = false
         pcall(function() active = Replicated.Events.IsObservationActive:Invoke() end)
         if not active then
-            pcall(function()
-                useGameIdentity()
-                require(Replicated.Global).OM:setActive(true)
-            end)
+            withGameIdentity(function() require(Replicated.Global).OM:setActive(true) end)
             Replicated.Remotes.CommE:FireServer("Ken", true)
         end
     end
@@ -3514,6 +3575,150 @@ table.insert(Extra.background, function()
         end
     end
 end)
+
+----------------------------------------------------------------- v16: canh gio san boss, loi, chan doan
+local BOSS_WATCH = { near = 45, hurt = 30, deaths = 3, rest = 300 }    -- giay khong toi gan / giay danh khong mat mau / so lan chet / nghi bao lau
+local OTHER_WORLD = { ["Cake Prince"] = true, ["Dough King"] = true }  -- o chieu khac, co che do rieng (Farm Cake Prince)
+Extra.bossSkip = {}
+
+local function baseName(name) return (string.gsub(name, " %[.*$", "")) end
+
+-- Ten boss dang duoc phep san; con nao vua ket thi nghi mot luc
+function Extra.wantedBosses()
+    local all, names = options.boss == ALL_BOSSES, {}
+    for _, name in ipairs(all and Extra.bossNames() or { options.boss }) do
+        if name ~= ALL_BOSSES and (Extra.bossSkip[name] or 0) < os.clock() and not (all and OTHER_WORLD[name]) then table.insert(names, name) end
+    end
+    return names
+end
+
+-- true = boss nay ket roi, da cho nghi
+function Extra.bossStuck(model, rootPos, busy)
+    local now, t = os.clock(), state.bossTrack
+    local dist = (model:GetPivot().Position - rootPos).Magnitude
+    if not t or t.name ~= model.Name then
+        t = { name = model.Name, best = dist, nearAt = now, hurtAt = now, deaths = 0 }
+        state.bossTrack = t
+    end
+    t.dead = false
+    if busy or dist < t.best - 10 or dist <= 80 then t.best, t.nearAt = math.min(t.best, dist), now end
+    local h = state.hurt[model]
+    if busy or dist > 80 or state.resting or h and h.hit and h.hit > t.hurtAt then t.hurtAt = now end
+    local why = t.deaths >= BOSS_WATCH.deaths and "chet " .. t.deaths .. " lan"
+        or now - t.nearAt > BOSS_WATCH.near and "khong toi gan duoc"
+        or now - t.hurtAt > BOSS_WATCH.hurt and "danh khong mat mau"
+    if not why then return false end
+    Extra.bossSkip[baseName(model.Name)], state.bossTrack = now + BOSS_WATCH.rest, nil
+    print("[BF] Bo qua boss", model.Name, why, "trong", BOSS_WATCH.rest, "giay")
+    return true
+end
+
+-- Dang raid, cam do nhiem vu hoac lam viec can dung thu tu thi khong bo di nhat trai
+function Extra.mayFetch()
+    local mode = MODES[state.mode]
+    return not (mode and mode.solo or state.raidSeen or state.holdTool or state.casting or pressedLately() or state.mode == "raid" or state.mode == "law")
+end
+
+-- Loi thoang qua thi nghi mot chut roi chay tiep; loi lien tuc moi khoi dong lai, van loi thi chi tat dung che do do
+local failures = {}
+function Extra.failed_(err)
+    local now, recent = os.clock(), {}
+    for _, at in ipairs(failures) do
+        if now - at < 60 then table.insert(recent, at) end
+    end
+    table.insert(recent, now)
+    failures = recent
+    local n, key = #failures, state.mode
+    print("[BF] LOI", n, "che do", tostring(key), tostring(err))
+    state.strike, state.goal = nil, nil
+    if n >= 10 then
+        failures = {}
+        if key and state.events[key] then
+            state.events[key] = nil
+            Extra.enter(state.main)
+        elseif key then
+            Extra.done()
+        else
+            options.tweenFruit, options.autoStore, options.autoGacha, options.aura = false, false, false, false
+        end
+        setStatus("Lỗi liên tục, đã tắt " .. (key and MODES[key].label or "việc nền") .. "\nLưu báo cáo ở tab Server rồi gửi")
+        return 1
+    end
+    if n == 6 then Extra.enter(key) end
+    setStatus("Gặp lỗi, tự chạy lại (" .. n .. "/10)\n" .. string.sub(tostring(err), 1, 80))
+    return n < 2 and 1 or n < 4 and 2 or 5
+end
+
+-- Thu tung kieu gui don dung MOT lan roi dem so con mat mau: biet ngay kieu nao danh lan duoc
+function Extra.probe()
+    if state.probing then return end
+    if #state.pack < 2 or not state.strike then return setStatus("Bật farm, đợi gom được từ 2 con\nrồi bấm lại Thử đánh lan") end
+    task.spawn(function()
+        local lines, best = {}, 0
+        for i, style in ipairs(HIT_STYLES) do
+            state.probing = i
+            task.wait(1)                    -- cho mau mat tre cua don truoc
+            local before, total = {}, 0
+            for _, e in ipairs(state.pack) do
+                if e.hum.Health > 0 then before[e], total = e.hum.Health, total + 1 end
+            end
+            if not state.alive or total == 0 then break end
+            local ok, err = pcall(ATTACKS.fast)
+            task.wait(1)
+            local hurt = 0
+            for e, hp in pairs(before) do
+                if e.hum.Health < hp then hurt = hurt + 1 end
+            end
+            best = math.max(best, hurt)
+            table.insert(lines, style.name .. " " .. hurt .. "/" .. total .. (ok and "" or " loi " .. tostring(err)))
+            print("[BF] Thu 1 don:", lines[#lines])
+        end
+        state.probing = nil
+        Extra.probeText = table.concat(lines, " | ")
+        Extra.probeBest, Extra.probeUntil = "Thử 1 đòn: trúng nhiều nhất " .. best .. " con. Bấm Lưu báo cáo", os.clock() + 20
+        if state.alive then setStatus("Thử đánh lan xong\n" .. Extra.probeBest) end
+    end)
+end
+
+function Extra.report()
+    local function have(v) return v and "co" or "THIEU" end
+    local _, _, root = getCharacter()
+    local combat = {}
+    for key, value in pairs(options.hitStyles16) do table.insert(combat, key .. "=" .. (HIT_STYLES[value] and HIT_STYLES[value].name or "?")) end
+    local on = {}
+    for key in pairs(state.events) do table.insert(on, key) end
+    local lines = {
+        "BF Farm " .. CONFIG.Version .. " | PlaceId " .. game.PlaceId .. " | PlaceVersion " .. tostring(game.PlaceVersion),
+        "Sea " .. tostring(REDZ.sea) .. " | Level " .. tostring(playerLevel()),
+        "Viec chinh: " .. tostring(state.main) .. " | dang lam: " .. tostring(state.mode) .. " | chen ngang: " .. table.concat(on, ","),
+        "Ham: fireclickdetector " .. have(fireclickdetector) .. ", firetouchinterest " .. have(firetouchinterest) .. ", isnetworkowner " .. have(isnetworkowner)
+            .. ", sethiddenproperty " .. have(sethiddenproperty) .. ", queue_on_teleport " .. have(queue_on_teleport or queueonteleport)
+            .. ", setthreadidentity " .. have(setthreadidentity or setidentity) .. ", getgc " .. have(getgc),
+        "Module: Quests " .. have(gameData.quests) .. ", Guide " .. have(gameData.guide) .. ", Combat " .. have(gameData.combat) .. ", SendHits " .. have(gameData.sendHits)
+            .. " | Remote: CommF " .. have(commF()) .. ", RegisterAttack " .. have(netRemote("RE/RegisterAttack")) .. ", RegisterHit " .. have(netRemote("RE/RegisterHit")),
+        "Vu khi " .. options.weapon .. " | toc do " .. options.attackSpeed .. " | kieu danh " .. attackStep().kind .. " trung " .. tostring(state.attack.confirmed)
+            .. " | Buddha " .. tostring(root and root:FindFirstChild("Buddha") ~= nil),
+        "Kieu gui don: " .. table.concat(combat, ", "),
+        "Do mau moi giay: " .. tostring(state.tuneText),
+        "Thu 1 don: " .. tostring(Extra.probeText),
+        "Quai: " .. #state.pack .. " con, trong tam " .. tostring(state.inRange),
+    }
+    for _, e in ipairs(state.pack) do
+        table.insert(lines, "  " .. e.model.Name .. " cach diem gom " .. math.floor(state.anchor and (e.root.Position - state.anchor).Magnitude or -1)
+            .. " | minh giu " .. tostring(owned(e.root)) .. " | mau " .. math.floor(e.hum.Health))
+    end
+    table.insert(lines, "--- log")
+    for _, line in ipairs(LOG) do table.insert(lines, line) end
+    local out = string.gsub(table.concat(lines, "\n"), LocalPlayer.Name, "<ten>")
+    return out
+end
+
+-- Ghi ra file chu khong chep: setclipboard tung lam vang Delta
+function Extra.saveReport()
+    if not writefile then return setStatus("Delta không cho ghi file\nMở F9 chụp các dòng [BF]") end
+    local ok, err = pcall(writefile, "BF_BaoCao.txt", Extra.report())
+    setStatus(ok and "Đã lưu BF_BaoCao.txt\nNằm trong thư mục workspace của Delta" or "Không lưu được báo cáo\n" .. tostring(err))
+end
 
 function Extra.stop()
     aimAt(nil)
@@ -3594,9 +3799,9 @@ connect(RunService.Heartbeat, function()
                     part.CanCollide = false     -- khong thi ca bay de len nhau roi bat tung ra
                 end
             end
+            if mobCollide[e.hum] == nil then mobCollide[e.hum] = e.hum.WalkSpeed or true end
             if e.hum.WalkSpeed ~= 0 then e.hum.WalkSpeed = 0 end
             if not e.hum.PlatformStand then
-                mobCollide[e.hum] = true
                 e.hum.PlatformStand = true          -- khong cho no tu dung day, xoay nguoi hay nhay ra
             end
             e.root.CFrame = CFrame.new(state.anchor)
@@ -4066,12 +4271,12 @@ do
         return list
     end, function() return options.attackSpeed end, function(name) options.attackSpeed = name end)
     local style = button(page, "Kiểu gửi đòn", "-", "Dò lại", function()
-        options.hitStyles14, state.tune, state.tuneText = {}, nil, nil
+        options.hitStyles16, state.tune, state.tuneText = {}, nil, nil
         saveSettings()
         setStatus("Sẽ dò lại kiểu đánh khi có từ 2 quái")
     end)
     table.insert(ui.watchers, function()
-        local picked = HIT_STYLES[options.hitStyles14[(state.weaponNow or options.weapon)]]
+        local picked = HIT_STYLES[options.hitStyles16[(state.weaponNow or options.weapon)]]
         style.Text = state.tune and "Đang dò: " .. hitStyle().name or picked and "Đang dùng: " .. picked.name or "Tự dò khi có từ 2 quái"
     end)
     optionToggle(page, "aura", "Kill Aura", "Không bật chế độ nào thì đứng đâu đánh đó")
@@ -4097,6 +4302,8 @@ do
     optionToggle(page, "resume", "Tự chạy tiếp", "Đổi server xong tự mở lại script và chế độ cũ")
     optionToggle(page, "rejoin", "Bị văng thì tự vào lại", "Mất kết nối 5 giây thì vào lại")
     section(page, "KHÁC")
+    button(page, "Thử đánh lan", "Đang farm từ 2 con thì bấm, mất 15 giây", "Thử", Extra.probe)
+    button(page, "Lưu báo cáo", "Ghi BF_BaoCao.txt để gửi khi có lỗi", "Lưu", Extra.saveReport)
     button(page, "Nhập code", "Thử hết danh sách, nhiều code đã hết hạn", "Nhập", Extra.redeemAll)
     button(page, "Đặt chỗ hồi sinh", "Đặt ở chỗ đang đứng nếu game cho", "Đặt", function()
         local ok, reply = ask("SetSpawnPoint")
@@ -4139,6 +4346,7 @@ do
     section(page, "BOSS")
     dropdown(page, "Boss", names(Extra.bossNames), function() return options.boss end, function(name)
         options.boss = name
+        Extra.bossChanged()
         if state.mode == "boss" then Extra.enter("boss") end
     end)
     modeToggle(page, "boss", "Bật kèm việc khác được, boss ra là đánh trước")
@@ -4320,17 +4528,17 @@ onTap(bClose, destroy)
 env.BF_Farm = { destroy = destroy }
 
 local resumeMode = loadSettings()
+if options.hitVersion ~= game.PlaceVersion then options.hitStyles16 = {} end     -- game doi ban thi do lai
 showPage("Farm")
 ui.refresh()
 
 task.spawn(function()
     while state.alive do
-        local ok, err = pcall(farmStep)
+        local ok, err = xpcall(farmStep, function(e) return tostring(e) .. "\n" .. debug.traceback() end)
         if not ok and state.alive then
-            warn("[BF]", err)
-            setMode(nil)
-            options.tweenFruit = false
-            setStatus("Lỗi, đã dừng\n" .. tostring(err))
+            local fine, pause = pcall(Extra.failed_, err)
+            if not fine then print("[BF] Xu ly loi cung loi:", pause) end
+            task.wait(fine and pause or 5)
         end
         task.wait(0.1)
     end
@@ -4340,7 +4548,7 @@ end)
 task.spawn(function()
     while state.alive do
         local strike, far = state.strike, isFar(attackStep().kind)
-        if strike and os.clock() - strike.at < 0.5 then attack(strike.tool) end
+        if strike and not state.probing and os.clock() - strike.at < 0.5 then attack(strike.tool) end
         task.wait(far and math.max(attackSpeed().every, state.sent / CONFIG.MaxRemotes) or CONFIG.AttackInterval)
     end
 end)
@@ -4360,7 +4568,11 @@ end)
 
 task.spawn(function()
     while state.alive do
-        ui.refresh()
+        local ok, err = pcall(ui.refresh)
+        if not ok and Extra.menuError ~= err then
+            Extra.menuError = err
+            print("[BF] Menu loi:", err)
+        end
         task.wait(0.4)
     end
 end)
